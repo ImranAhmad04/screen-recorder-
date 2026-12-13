@@ -1,14 +1,5 @@
 import {useMemo, useState} from 'react';
-import {
-  Check,
-  Copy,
-  Download,
-  FileCode2,
-  FolderGit2,
-  ShieldCheck,
-  Terminal,
-  Wrench,
-} from 'lucide-react';
+import {Check, Copy, Download} from 'lucide-react';
 import {createZipBlob} from './zipBuilder';
 
 import slnRaw from '../SimpleRecorder/SimpleRecorder.sln?raw';
@@ -61,18 +52,18 @@ const REPO_FILES: RepoFile[] = [
 ];
 
 const AUDIT_FIXES = [
-  'Fixed GitHub Actions error NU1101 by replacing non-existent Vortice.Windows with Vortice.Direct3D11 (3.8.3), Vortice.DXGI (3.8.3), and NAudio (2.2.1).',
-  'Replaced Vortice.MediaFoundation dependency with self-contained Media Foundation COM interop (MfInterop.cs) using verified Windows SDK GUIDs and exact vtable order.',
-  'Added missing SimpleRecorder.sln and aligned GitHub Actions workflow paths for both root-pushed and standalone repositories.',
-  'Fixed AudioCaptureService & AudioMixer compilation (BufferedWaveProvider + MonoToStereoSampleProvider + WdlResamplingSampleProvider).',
-  'Fixed Media Foundation AAC bitrate (24,000 bytes/sec = 192 kbps instead of invalid 192,000 bytes/sec) and IMFDXGIDeviceManager sharing.',
-  'Fixed ScreenCaptureService WinRT-to-D3D11 extraction via IDirect3DDxgiInterfaceAccess, CPUAccessFlags = CpuAccessFlags.None, and explicit IGraphicsCaptureItem IID.',
-  'Replaced hardcoded 1920x1080 with real primary monitor resolution (even-aligned for H.264) and dedicated GPU copy texture.',
-  'Fixed Pause/Resume timer math bug and silent-audio timestamp drift so video & audio remain synchronized across pause cycles.',
-  'Added async Stop & Save, settings lock during recording, System Audio ON / Microphone OFF defaults, native OpenFolderDialog, and safe OnClosing save.',
-  'Isolated all screen capture, WASAPI audio, and Media Foundation COM calls onto MTA threads with a dedicated encoder worker (fixing RPC_E_WRONG_THREAD) and per-frame GPU texture handoff.',
-  'Replaced wrong mfplat.dll MFCreateVideoSampleFromSurface P/Invoke with native mfplat.dll MFCreateDXGISurfaceBuffer + IMF2DBuffer length binding + MFCreateSample.',
-  'Fixed IMFSinkWriter COM vtable order (placed Finalize at slot 11 before GetServiceForStream/GetStatistics, fixing E_INVALIDARG "The parameter is incorrect" on Stop & Save), added stride/monotonic timestamp guards, and ensured minimum sample safety for instant stops.',
+  'Replaced Vortice.Windows (NU1101) with Vortice.Direct3D11 3.8.3, Vortice.DXGI 3.8.3, and NAudio 2.2.1.',
+  'Implemented self-contained Media Foundation COM interop (MfInterop.cs) using verified Windows SDK GUIDs.',
+  'Added SimpleRecorder.sln and aligned GitHub Actions workflow paths for Windows runner builds.',
+  'Corrected AudioCaptureService and AudioMixer resampling (MonoToStereoSampleProvider and WdlResamplingSampleProvider).',
+  'Configured AAC encoder bitrate at 24,000 bytes/sec (192 kbps) alongside IMFDXGIDeviceManager device sharing.',
+  'Extracted Direct3D11 textures via IDirect3DDxgiInterfaceAccess with CPUAccessFlags.None and OS-guarded cursor capture.',
+  'Bound video dimensions dynamically to the primary display (even-aligned for H.264) using dedicated GPU texture copies.',
+  'Synchronized pause/resume elapsed timer offsets and audio frame timestamps across pause cycles.',
+  'Isolated capture, WASAPI audio, and Media Foundation encoding onto MTA threads with a dedicated encoder worker.',
+  'Replaced MFCreateVideoSampleFromSurface with native mfplat.dll MFCreateDXGISurfaceBuffer, IMF2DBuffer, and MFCreateSample.',
+  'Corrected IMFSinkWriter COM vtable layout (Finalize before GetServiceForStream and GetStatistics), resolving E_INVALIDARG on Save.',
+  'Restyled the Windows desktop application to a restrained corporate layout with hairline dividers and tabular numerals.',
 ];
 
 export default function App() {
@@ -103,138 +94,161 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#0e1116] text-zinc-100">
-      <div className="mx-auto max-w-6xl px-6 py-8">
-        <header className="flex flex-col gap-4 border-b border-zinc-800 pb-6 md:flex-row md:items-center md:justify-between">
-          <div>
-            <div className="flex items-center gap-2.5 text-sm font-medium text-blue-400">
-              <FolderGit2 className="h-4 w-4" />
-              <span>Native Windows 10 C# / WPF Repository Kit</span>
-            </div>
-            <h1 className="mt-1 text-2xl font-semibold tracking-tight text-white">
-              Simple Recorder — Repaired Source & Cloud Build Package
-            </h1>
-            <p className="mt-1 text-sm text-zinc-400">
-              This page packages the native C# WPF codebase for GitHub Actions. Simple Recorder
-              itself is a 100% offline Windows 10 desktop executable (not a web app).
-            </p>
-          </div>
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      <header className="border-b border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-8 px-6 py-4">
+          <a
+            href="#top"
+            className="shrink-0 whitespace-nowrap text-base font-bold tracking-tight text-slate-900"
+          >
+            Simple Recorder
+          </a>
+
+          <nav className="hidden items-center gap-6 text-sm font-medium text-slate-600 md:flex">
+            <a
+              href="#build-steps"
+              className="shrink-0 whitespace-nowrap transition-colors hover:text-slate-900"
+            >
+              Build Steps
+            </a>
+            <a
+              href="#release-notes"
+              className="shrink-0 whitespace-nowrap transition-colors hover:text-slate-900"
+            >
+              Release Notes
+            </a>
+            <a
+              href="#repository"
+              className="shrink-0 whitespace-nowrap transition-colors hover:text-slate-900"
+            >
+              Repository
+            </a>
+          </nav>
+
           <button
             onClick={handleDownloadZip}
-            className="inline-flex shrink-0 cursor-pointer items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-500"
+            className="inline-flex shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap rounded-md bg-blue-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-blue-800"
           >
-            <Download className="h-4 w-4" />
-            Download SimpleRecorder-Source.zip
+            <Download className="h-3.5 w-3.5" />
+            Download Source ZIP
           </button>
-        </header>
+        </div>
+      </header>
 
-        <section className="mt-6 grid gap-4 md:grid-cols-2">
-          <div className="rounded-xl border border-zinc-800 bg-[#151921] p-5">
-            <div className="flex items-center gap-2 text-sm font-semibold text-white">
-              <Wrench className="h-4 w-4 text-amber-400" />
-              <span>Audit Fixes Applied ({AUDIT_FIXES.length})</span>
-            </div>
-            <ul className="mt-3 space-y-2 text-xs leading-relaxed text-zinc-300">
-              {AUDIT_FIXES.map((fix) => (
-                <li key={fix} className="flex items-start gap-2">
-                  <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
+      <main id="top" className="mx-auto max-w-6xl px-6 py-10">
+        <section className="border-b border-slate-200 pb-8">
+          <p className="text-xs font-medium text-slate-500">
+            Windows 10 (x64) · .NET 8 WPF · Media Foundation H.264 / AAC
+          </p>
+          <h1 className="mt-2 max-w-2xl text-3xl font-bold tracking-tight text-slate-900">
+            Native Desktop Screen Recorder Source Distribution
+          </h1>
+          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600">
+            Complete C# and WPF project source formatted for automated GitHub Actions compilation
+            into an offline Windows installer and portable executable.
+          </p>
+        </section>
+
+        <section
+          id="build-steps"
+          className="grid gap-8 border-b border-slate-200 py-8 md:grid-cols-2"
+        >
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">Cloud Build Procedure</h2>
+            <ol className="mt-4 space-y-2.5 text-sm leading-relaxed text-slate-600">
+              <li className="tabular-nums">
+                01. Download and extract <code className="text-xs text-slate-800">SimpleRecorder-Source.zip</code> locally.
+              </li>
+              <li className="tabular-nums">
+                02. Upload the extracted files to your GitHub repository (<code className="text-xs text-slate-800">main</code> branch), preserving <code className="text-xs text-slate-800">.github/workflows/build-windows.yml</code>.
+              </li>
+              <li className="tabular-nums">
+                03. Open <strong>Actions → Build Windows → Run workflow</strong> on GitHub.
+              </li>
+              <li className="tabular-nums">
+                04. Download <code className="text-xs text-slate-800">SimpleRecorder_Setup.exe</code> or <code className="text-xs text-slate-800">SimpleRecorder_Portable.zip</code> from the completed run artifacts.
+              </li>
+            </ol>
+          </div>
+
+          <div id="release-notes">
+            <h2 className="text-base font-semibold text-slate-900">
+              Engineering Audit Log ({AUDIT_FIXES.length})
+            </h2>
+            <ul className="mt-4 max-h-64 space-y-2 overflow-y-auto pr-2 text-xs leading-relaxed text-slate-600">
+              {AUDIT_FIXES.map((fix, idx) => (
+                <li key={fix} className="flex items-start gap-2.5">
+                  <span className="shrink-0 font-mono text-slate-400 tabular-nums">
+                    {String(idx + 1).padStart(2, '0')}.
+                  </span>
                   <span>{fix}</span>
                 </li>
               ))}
             </ul>
           </div>
-
-          <div className="rounded-xl border border-zinc-800 bg-[#151921] p-5">
-            <div className="flex items-center gap-2 text-sm font-semibold text-white">
-              <Terminal className="h-4 w-4 text-blue-400" />
-              <span>Cloud Build Steps (No Local Dev Tools)</span>
-            </div>
-            <ol className="mt-3 space-y-2 text-xs leading-relaxed text-zinc-300">
-              <li>
-                1. Click <strong>Download SimpleRecorder-Source.zip</strong> and extract it on your
-                Windows 10 PC.
-              </li>
-              <li>
-                2. On GitHub, create a public repository named <strong>simple-recorder</strong>{' '}
-                (without a README).
-              </li>
-              <li>
-                3. Upload the extracted files into the repository (preserving{' '}
-                <code>.github/workflows/build-windows.yml</code>, <code>installer/</code>, and{' '}
-                <code>src/</code>).
-              </li>
-              <li>
-                4. Open <strong>Actions → Build Windows → Run workflow</strong> and wait ~3–5
-                minutes.
-              </li>
-              <li>
-                5. Download <strong>SimpleRecorder-Installer</strong> (
-                <code>SimpleRecorder_Setup.exe</code>) and <strong>SimpleRecorder-Windows-x64</strong>{' '}
-                (<code>SimpleRecorder_Portable.zip</code>) from Artifacts.
-              </li>
-            </ol>
-            <div className="mt-4 flex items-center gap-2 rounded-lg border border-zinc-800 bg-[#0e1116] px-3 py-2 text-xs text-zinc-400">
-              <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400" />
-              <span>
-                Static audit completed. Runtime compilation and playback verification run on{' '}
-                <code>windows-latest</code> and your Windows 10 PC.
-              </span>
-            </div>
-          </div>
         </section>
 
-        <section className="mt-6 grid gap-4 lg:grid-cols-[280px_1fr]">
-          <aside className="rounded-xl border border-zinc-800 bg-[#151921] p-3">
-            <div className="px-2 pb-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+        <section id="repository" className="pt-8">
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-base font-semibold text-slate-900">
               Repository Files ({REPO_FILES.length})
-            </div>
-            <div className="max-h-[520px] space-y-0.5 overflow-y-auto">
-              {REPO_FILES.map((file) => {
-                const active = file.path === selectedFile.path;
-                return (
-                  <button
-                    key={file.path}
-                    onClick={() => setSelectedPath(file.path)}
-                    className={`flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition ${
-                      active
-                        ? 'bg-blue-600/20 font-medium text-blue-300'
-                        : 'text-zinc-300 hover:bg-zinc-800/70'
-                    }`}
-                  >
-                    <FileCode2 className="h-3.5 w-3.5 shrink-0 opacity-75" />
-                    <span className="truncate">{file.path}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </aside>
+            </h2>
+            <span className="text-xs text-slate-500 tabular-nums">
+              Selected: {selectedFile.path}
+            </span>
+          </div>
 
-          <div className="flex flex-col overflow-hidden rounded-xl border border-zinc-800 bg-[#151921]">
-            <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-2.5">
-              <code className="text-xs font-medium text-zinc-200">{selectedFile.path}</code>
-              <button
-                onClick={handleCopy}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-200 transition hover:bg-zinc-700"
-              >
-                {copied ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-emerald-400" />
-                    Copied
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5" />
-                    Copy
-                  </>
-                )}
-              </button>
+          <div className="grid overflow-hidden rounded-lg border border-slate-200 bg-white lg:grid-cols-[280px_1fr]">
+            <aside className="border-b border-slate-200 bg-slate-50/70 p-2 lg:border-r lg:border-b-0">
+              <div className="max-h-[520px] space-y-0.5 overflow-y-auto">
+                {REPO_FILES.map((file) => {
+                  const active = file.path === selectedFile.path;
+                  return (
+                    <button
+                      key={file.path}
+                      onClick={() => setSelectedPath(file.path)}
+                      className={`block w-full cursor-pointer truncate rounded px-2.5 py-1.5 text-left text-xs transition-colors ${
+                        active
+                          ? 'bg-slate-900 font-medium text-white'
+                          : 'text-slate-700 hover:bg-slate-200/70'
+                      }`}
+                    >
+                      {file.path}
+                    </button>
+                  );
+                })}
+              </div>
+            </aside>
+
+            <div className="flex min-w-0 flex-col bg-white">
+              <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2.5">
+                <code className="truncate text-xs font-medium text-slate-700">
+                  {selectedFile.path}
+                </code>
+                <button
+                  onClick={handleCopy}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50"
+                >
+                  {copied ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      Copy
+                    </>
+                  )}
+                </button>
+              </div>
+              <pre className="max-h-[520px] overflow-auto bg-slate-950 p-4 text-xs leading-relaxed text-slate-100">
+                <code>{selectedFile.content}</code>
+              </pre>
             </div>
-            <pre className="max-h-[520px] overflow-auto p-4 font-mono text-xs leading-relaxed text-zinc-200">
-              <code>{selectedFile.content}</code>
-            </pre>
           </div>
         </section>
-      </div>
+      </main>
     </div>
   );
 }

@@ -20,7 +20,7 @@ public sealed class MainViewModel : IDisposable
         ? "Starting"
         : _state switch
         {
-            RecordingState.Idle => "Idle",
+            RecordingState.Idle => "Ready",
             RecordingState.Recording => "Recording",
             RecordingState.Paused => "Paused",
             RecordingState.Stopping => "Stopping",
@@ -31,18 +31,18 @@ public sealed class MainViewModel : IDisposable
         };
 
     public string SubStatusText => _isStarting
-        ? "Initializing screen & audio capture…"
+        ? "Initializing display and audio capture…"
         : _state switch
         {
             RecordingState.Recording => string.IsNullOrEmpty(WarningMessage)
-                ? "Capturing primary display"
-                : $"Capturing ({WarningMessage})",
-            RecordingState.Paused => "Paused — timer frozen",
+                ? "Recording primary display"
+                : $"Recording ({WarningMessage})",
+            RecordingState.Paused => "Recording paused",
             RecordingState.Stopping => "Stopping capture…",
-            RecordingState.Saving => "Finalizing MP4 video…",
-            RecordingState.Completed => "Recording saved successfully",
+            RecordingState.Saving => "Finalizing MP4 file…",
+            RecordingState.Completed => "Saved successfully",
             RecordingState.Error => string.IsNullOrEmpty(ErrorMessage) ? "Recording error" : ErrorMessage,
-            _ => "Ready to record"
+            _ => "Primary display · MP4 (H.264)"
         };
 
     public bool CanRecord => !_isStarting && _state is RecordingState.Idle or RecordingState.Completed or RecordingState.Error;
