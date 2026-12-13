@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using SimpleRecorder.Models;
 using Vortice.Direct3D11;
 
@@ -126,6 +127,7 @@ public sealed class RecordingService : IDisposable
         catch
         {
             CleanupSession();
+            TryDeleteEmptyFile(outputPath);
             SetState(RecordingState.Error);
             throw;
         }
@@ -263,6 +265,17 @@ public sealed class RecordingService : IDisposable
         _audioThread?.Join(2000);
         _audioThread = null;
 
+        // Give Windows Graphics Capture a brief moment if the user stopped within milliseconds.
+        if (_encoder != null && _encoder.VideoFramesWritten == 0)
+        {
+            var waitStart = Stopwatch.GetTimestamp();
+            long maxWait = Stopwatch.Frequency / 3;
+            while (_encoder.VideoFramesWritten == 0 && Stopwatch.GetTimestamp() - waitStart < maxWait)
+            {
+                Thread.Sleep(15);
+            }
+        }
+
         _audio?.Stop();
         _screen?.Stop();
 
@@ -275,12 +288,28 @@ public sealed class RecordingService : IDisposable
         }
         catch (Exception ex)
         {
+            TryDeleteEmptyFile(OutputPath);
             SetState(RecordingState.Error);
-            throw new InvalidOperationException($"Failed to save MP4 recording: {ex.Message}", ex);
+            throw new InvalidOperationException($"Failed to save MP4 recording (0x{ex.HResult:X8}): {ex.Message}", ex);
         }
         finally
         {
             CleanupSession();
+        }
+    }
+
+    private static void TryDeleteEmptyFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        try
+        {
+            var info = new FileInfo(path);
+            if (info.Exists && info.Length == 0)
+                info.Delete();
+        }
+        catch
+        {
+            // Ignore cleanup failure.
         }
     }
 

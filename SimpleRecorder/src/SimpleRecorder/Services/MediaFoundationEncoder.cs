@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using SimpleRecorder.Helpers;
 using Vortice.Direct3D11;
+using Vortice.DXGI;
+using Vortice.Mathematics;
 
 namespace SimpleRecorder.Services;
 
@@ -11,17 +13,26 @@ public sealed class MediaFoundationEncoder : IDisposable
     private readonly Thread _workerThread;
     private readonly ManualResetEventSlim _workerFinished = new(false);
 
+    private ID3D11Device? _d3dDevice;
     private IMFDXGIDeviceManager? _dxgiManager;
     private IMFSinkWriter? _writer;
     private uint _videoStreamIndex;
     private uint _audioStreamIndex;
+    private int _width;
+    private int _height;
+    private int _fps = 30;
     private bool _hasAudio;
     private int _audioSampleRate = 48000;
     private int _audioChannels = 2;
     private bool _finalized;
     private volatile bool _disposed;
     private int _pendingVideoFrames;
+    private int _videoFramesWritten;
+    private int _audioSamplesWritten;
+    private long _lastVideoTimestamp100ns = -1;
+    private long _lastAudioEnd100ns;
 
+    public int VideoFramesWritten => Volatile.Read(ref _videoFramesWritten);
     public event Action<string>? EncodingError;
 
     public MediaFoundationEncoder()
@@ -112,9 +123,17 @@ public sealed class MediaFoundationEncoder : IDisposable
         int audioChannels)
     {
         MfInterop.EnsureMfStarted();
+        _d3dDevice = d3dDevice;
+        _width = width;
+        _height = height;
+        _fps = Math.Max(1, fps);
         _audioSampleRate = audioSampleRate;
         _audioChannels = audioChannels;
         _finalized = false;
+        _videoFramesWritten = 0;
+        _audioSamplesWritten = 0;
+        _lastVideoTimestamp100ns = -1;
+        _lastAudioEnd100ns = 0;
 
         IMFAttributes? attributes = null;
         IMFMediaType? videoOut = null;
@@ -129,17 +148,15 @@ public sealed class MediaFoundationEncoder : IDisposable
             Marshal.ThrowExceptionForHR(
                 _dxgiManager.ResetDevice(d3dDevice.NativePointer, resetToken));
 
-            Marshal.ThrowExceptionForHR(MfInterop.MFCreateAttributes(out attributes, 5));
+            Marshal.ThrowExceptionForHR(MfInterop.MFCreateAttributes(out attributes, 4));
 
             var keyHw = MfInterop.MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS;
-            var keyLowLat = MfInterop.MF_LOW_LATENCY;
             var keyNoThrottle = MfInterop.MF_SINK_WRITER_DISABLE_THROTTLING;
             var keyD3d = MfInterop.MF_SINK_WRITER_D3D_MANAGER;
             var keyContainer = MfInterop.MF_TRANSCODE_CONTAINERTYPE;
             var mp4Guid = MfInterop.MFTranscodeContainerType_MPEG4;
 
             Marshal.ThrowExceptionForHR(attributes.SetUINT32(ref keyHw, 1));
-            Marshal.ThrowExceptionForHR(attributes.SetUINT32(ref keyLowLat, 1));
             Marshal.ThrowExceptionForHR(attributes.SetUINT32(ref keyNoThrottle, 1));
             Marshal.ThrowExceptionForHR(attributes.SetUnknown(ref keyD3d, _dxgiManager));
             Marshal.ThrowExceptionForHR(attributes.SetGUID(ref keyContainer, ref mp4Guid));
@@ -154,6 +171,8 @@ public sealed class MediaFoundationEncoder : IDisposable
             var keyFrameSize = MfInterop.MF_MT_FRAME_SIZE;
             var keyFrameRate = MfInterop.MF_MT_FRAME_RATE;
             var keyPar = MfInterop.MF_MT_PIXEL_ASPECT_RATIO;
+            var keyStride = MfInterop.MF_MT_DEFAULT_STRIDE;
+            var keyIndependent = MfInterop.MF_MT_ALL_SAMPLES_INDEPENDENT;
 
             var majorVideo = MfInterop.MFMediaType_Video;
             var h264 = MfInterop.MFVideoFormat_H264;
@@ -165,7 +184,7 @@ public sealed class MediaFoundationEncoder : IDisposable
             Marshal.ThrowExceptionForHR(videoOut.SetUINT32(ref keyBitrate, 8_000_000));
             Marshal.ThrowExceptionForHR(videoOut.SetUINT32(ref keyInterlace, MfInterop.MFVideoInterlace_Progressive));
             Marshal.ThrowExceptionForHR(videoOut.SetUINT64(ref keyFrameSize, MfInterop.Pack(width, height)));
-            Marshal.ThrowExceptionForHR(videoOut.SetUINT64(ref keyFrameRate, MfInterop.Pack(fps, 1)));
+            Marshal.ThrowExceptionForHR(videoOut.SetUINT64(ref keyFrameRate, MfInterop.Pack(_fps, 1)));
             Marshal.ThrowExceptionForHR(videoOut.SetUINT64(ref keyPar, MfInterop.Pack(1, 1)));
             Marshal.ThrowExceptionForHR(_writer.AddStream(videoOut, out _videoStreamIndex));
 
@@ -174,8 +193,10 @@ public sealed class MediaFoundationEncoder : IDisposable
             Marshal.ThrowExceptionForHR(videoIn.SetGUID(ref keySubtype, ref argb32));
             Marshal.ThrowExceptionForHR(videoIn.SetUINT32(ref keyInterlace, MfInterop.MFVideoInterlace_Progressive));
             Marshal.ThrowExceptionForHR(videoIn.SetUINT64(ref keyFrameSize, MfInterop.Pack(width, height)));
-            Marshal.ThrowExceptionForHR(videoIn.SetUINT64(ref keyFrameRate, MfInterop.Pack(fps, 1)));
+            Marshal.ThrowExceptionForHR(videoIn.SetUINT64(ref keyFrameRate, MfInterop.Pack(_fps, 1)));
             Marshal.ThrowExceptionForHR(videoIn.SetUINT64(ref keyPar, MfInterop.Pack(1, 1)));
+            Marshal.ThrowExceptionForHR(videoIn.SetUINT32(ref keyStride, (uint)(width * 4)));
+            Marshal.ThrowExceptionForHR(videoIn.SetUINT32(ref keyIndependent, 1));
             Marshal.ThrowExceptionForHR(_writer.SetInputMediaType(_videoStreamIndex, videoIn, null));
 
             if (hasAudio)
@@ -214,6 +235,10 @@ public sealed class MediaFoundationEncoder : IDisposable
                 Marshal.ThrowExceptionForHR(_writer.SetInputMediaType(_audioStreamIndex, audioIn, null));
 
                 _hasAudio = true;
+            }
+            else
+            {
+                _hasAudio = false;
             }
 
             Marshal.ThrowExceptionForHR(_writer.BeginWriting());
@@ -276,6 +301,12 @@ public sealed class MediaFoundationEncoder : IDisposable
         IMFSample? sample = null;
         try
         {
+            long safeTimestamp = Math.Max(0, timestamp100ns);
+            if (_lastVideoTimestamp100ns >= 0 && safeTimestamp <= _lastVideoTimestamp100ns)
+                safeTimestamp = _lastVideoTimestamp100ns + 1;
+
+            long safeDuration = Math.Max(1, duration100ns);
+
             Guid iid = IidID3D11Texture2D;
             Marshal.ThrowExceptionForHR(
                 MfInterop.MFCreateDXGISurfaceBuffer(ref iid, frameTexture.NativePointer, 0, false, out buffer));
@@ -288,13 +319,16 @@ public sealed class MediaFoundationEncoder : IDisposable
 
             Marshal.ThrowExceptionForHR(MfInterop.MFCreateSample(out sample));
             Marshal.ThrowExceptionForHR(sample.AddBuffer(buffer));
-            Marshal.ThrowExceptionForHR(sample.SetSampleTime(timestamp100ns));
-            Marshal.ThrowExceptionForHR(sample.SetSampleDuration(duration100ns));
+            Marshal.ThrowExceptionForHR(sample.SetSampleTime(safeTimestamp));
+            Marshal.ThrowExceptionForHR(sample.SetSampleDuration(safeDuration));
             Marshal.ThrowExceptionForHR(_writer.WriteSample(_videoStreamIndex, sample));
+
+            _lastVideoTimestamp100ns = safeTimestamp;
+            Interlocked.Increment(ref _videoFramesWritten);
         }
         catch (Exception ex)
         {
-            EncodingError?.Invoke($"Video encoding error: {ex.Message}");
+            EncodingError?.Invoke($"Video encoding error (0x{ex.HResult:X8}): {ex.Message}");
         }
         finally
         {
@@ -305,7 +339,7 @@ public sealed class MediaFoundationEncoder : IDisposable
 
     public void WriteAudioSamples(byte[] pcm16, int byteCount, long timestamp100ns)
     {
-        if (!_hasAudio || _disposed || _workQueue.IsAddingCompleted) return;
+        if (!_hasAudio || byteCount <= 0 || _disposed || _workQueue.IsAddingCompleted) return;
 
         var copy = new byte[byteCount];
         Buffer.BlockCopy(pcm16, 0, copy, 0, byteCount);
@@ -322,7 +356,7 @@ public sealed class MediaFoundationEncoder : IDisposable
 
     private void WriteAudioSamplesOnWorker(byte[] pcm16, int byteCount, long timestamp100ns)
     {
-        if (!_hasAudio || _writer == null || _finalized) return;
+        if (!_hasAudio || _writer == null || _finalized || byteCount <= 0) return;
 
         IMFMediaBuffer? buffer = null;
         IMFSample? sample = null;
@@ -342,16 +376,20 @@ public sealed class MediaFoundationEncoder : IDisposable
             Marshal.ThrowExceptionForHR(buffer.SetCurrentLength((uint)byteCount));
             Marshal.ThrowExceptionForHR(MfInterop.MFCreateSample(out sample));
             Marshal.ThrowExceptionForHR(sample.AddBuffer(buffer));
-            Marshal.ThrowExceptionForHR(sample.SetSampleTime(timestamp100ns));
 
-            long duration = (long)byteCount * 10_000_000L / (_audioSampleRate * _audioChannels * 2L);
+            long duration = Math.Max(1, (long)byteCount * 10_000_000L / (_audioSampleRate * _audioChannels * 2L));
+            long safeTimestamp = Math.Max(_lastAudioEnd100ns, Math.Max(0, timestamp100ns));
+
+            Marshal.ThrowExceptionForHR(sample.SetSampleTime(safeTimestamp));
             Marshal.ThrowExceptionForHR(sample.SetSampleDuration(duration));
-
             Marshal.ThrowExceptionForHR(_writer.WriteSample(_audioStreamIndex, sample));
+
+            _lastAudioEnd100ns = safeTimestamp + duration;
+            Interlocked.Increment(ref _audioSamplesWritten);
         }
         catch (Exception ex)
         {
-            EncodingError?.Invoke($"Audio encoding error: {ex.Message}");
+            EncodingError?.Invoke($"Audio encoding error (0x{ex.HResult:X8}): {ex.Message}");
         }
         finally
         {
@@ -365,9 +403,53 @@ public sealed class MediaFoundationEncoder : IDisposable
         RunSync(() =>
         {
             if (_writer == null || _finalized) return;
+
+            // Ensure every configured stream received at least 1 valid sample before Finalize().
+            if (_videoFramesWritten == 0 && _d3dDevice != null && _width > 0 && _height > 0)
+            {
+                WriteFallbackBlackFrameOnWorker();
+            }
+
+            if (_hasAudio && _audioSamplesWritten == 0)
+            {
+                int silenceBytes = (_audioSampleRate / 50) * _audioChannels * 2;
+                WriteAudioSamplesOnWorker(new byte[silenceBytes], silenceBytes, 0);
+            }
+
             _finalized = true;
-            Marshal.ThrowExceptionForHR(_writer.Finalize());
+            int hr = _writer.Finalize();
+            if (hr < 0)
+            {
+                Marshal.ThrowExceptionForHR(hr);
+            }
         });
+    }
+
+    private void WriteFallbackBlackFrameOnWorker()
+    {
+        if (_d3dDevice == null) return;
+
+        var desc = new Texture2DDescription
+        {
+            Width = (uint)_width,
+            Height = (uint)_height,
+            MipLevels = 1,
+            ArraySize = 1,
+            Format = Format.B8G8R8A8_UNorm,
+            SampleDescription = new SampleDescription(1, 0),
+            Usage = ResourceUsage.Default,
+            BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
+            CPUAccessFlags = CpuAccessFlags.None,
+            MiscFlags = ResourceOptionFlags.None
+        };
+
+        using var blackTex = _d3dDevice.CreateTexture2D(desc);
+        using var rtv = _d3dDevice.CreateRenderTargetView(blackTex);
+        _d3dDevice.ImmediateContext.ClearRenderTargetView(rtv, new Color4(0f, 0f, 0f, 1f));
+        _d3dDevice.ImmediateContext.Flush();
+
+        long frameDuration = 10_000_000L / Math.Max(1, _fps);
+        WriteVideoFrameOnWorker(blackTex, 0, frameDuration);
     }
 
     private void CleanupNative()
@@ -376,6 +458,7 @@ public sealed class MediaFoundationEncoder : IDisposable
         _writer = null;
         MfInterop.SafeRelease(_dxgiManager);
         _dxgiManager = null;
+        _d3dDevice = null;
     }
 
     public void Dispose()

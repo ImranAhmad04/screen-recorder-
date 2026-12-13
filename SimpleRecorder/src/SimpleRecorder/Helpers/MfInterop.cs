@@ -25,6 +25,8 @@ internal static class MfInterop
     public static readonly Guid MF_MT_PIXEL_ASPECT_RATIO = new("c6376a1e-8d0a-4027-be45-6d9a0ad39bb6");
     public static readonly Guid MF_MT_INTERLACE_MODE = new("e2724bb8-e676-4806-b4b2-a8d6efb44ccd");
     public static readonly Guid MF_MT_AVG_BITRATE = new("20332624-fb0d-4d9e-bd0d-cbf6786c102e");
+    public static readonly Guid MF_MT_DEFAULT_STRIDE = new("644b4e48-1e02-4516-b0eb-c01ca9d49ac6");
+    public static readonly Guid MF_MT_ALL_SAMPLES_INDEPENDENT = new("c9173739-5e56-461c-b713-46fb995cb95f");
 
     public static readonly Guid MF_MT_AUDIO_NUM_CHANNELS = new("37e48bf5-645e-4c5b-89de-ada9e29b696a");
     public static readonly Guid MF_MT_AUDIO_SAMPLES_PER_SECOND = new("5faeeae7-0290-4c31-9e8a-c534f68d9dba");
@@ -293,7 +295,7 @@ public interface IMFSinkWriter
     [PreserveSig] int PlaceMarker(uint dwStreamIndex, IntPtr pvContext);
     [PreserveSig] int NotifyEndOfSegment(uint dwStreamIndex);
     [PreserveSig] int Flush(uint dwStreamIndex);
+    [PreserveSig] int Finalize();
     [PreserveSig] int GetServiceForStream(uint dwStreamIndex, [In] ref Guid guidService, [In] ref Guid riid, out IntPtr ppvObject);
     [PreserveSig] int GetStatistics(uint dwStreamIndex, IntPtr pStats);
-    [PreserveSig] int Finalize();
 }

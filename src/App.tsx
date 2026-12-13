@@ -72,6 +72,7 @@ const AUDIT_FIXES = [
   'Added async Stop & Save, settings lock during recording, System Audio ON / Microphone OFF defaults, native OpenFolderDialog, and safe OnClosing save.',
   'Isolated all screen capture, WASAPI audio, and Media Foundation COM calls onto MTA threads with a dedicated encoder worker (fixing RPC_E_WRONG_THREAD) and per-frame GPU texture handoff.',
   'Replaced wrong mfplat.dll MFCreateVideoSampleFromSurface P/Invoke with native mfplat.dll MFCreateDXGISurfaceBuffer + IMF2DBuffer length binding + MFCreateSample.',
+  'Fixed IMFSinkWriter COM vtable order (placed Finalize at slot 11 before GetServiceForStream/GetStatistics, fixing E_INVALIDARG "The parameter is incorrect" on Stop & Save), added stride/monotonic timestamp guards, and ensured minimum sample safety for instant stops.',
 ];
 
 export default function App() {

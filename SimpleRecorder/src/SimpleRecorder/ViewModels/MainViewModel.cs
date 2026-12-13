@@ -163,14 +163,14 @@ public sealed class MainViewModel : IDisposable
         try
         {
             string? path = await Task.Run(() => _recorder.StopAndSave());
-            if (!string.IsNullOrEmpty(path) && File.Exists(path))
+            if (!string.IsNullOrEmpty(path) && File.Exists(path) && new FileInfo(path).Length > 0)
             {
                 LastSavedPath = path;
                 _state = RecordingState.Completed;
             }
             else
             {
-                throw new IOException("The output MP4 file was not created.");
+                throw new IOException("The output MP4 file was not created or is empty.");
             }
             Updated?.Invoke();
             return path;
