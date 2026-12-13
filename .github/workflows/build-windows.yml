@@ -1,0 +1,100 @@
+name: Build Windows
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+  release:
+    types: [ published ]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: SimpleRecorder
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore dependencies
+        run: dotnet restore SimpleRecorder.sln
+
+      - name: Build Release (x64)
+        run: dotnet build SimpleRecorder.sln -c Release -p:Platform=x64 --no-restore
+
+      - name: Publish self-contained win-x64
+        run: >
+          dotnet publish src/SimpleRecorder/SimpleRecorder.csproj
+          -c Release -r win-x64 --self-contained true
+          -o publish/SimpleRecorder
+
+      - name: Verify publish output and write build info
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "publish/SimpleRecorder/SimpleRecorder.exe")) {
+            throw "SimpleRecorder.exe was not produced."
+          }
+          $buildDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss 'UTC'")
+          @(
+            "Simple Recorder Build Information"
+            "Version: 1.0.0"
+            "Runtime: .NET 8 Self-Contained (win-x64)"
+            "Built At: $buildDate"
+            "Commit: $env:GITHUB_SHA"
+            "Minimum OS: Windows 10 Version 1903 (Build 18362) 64-bit"
+          ) | Set-Content -Path "publish/SimpleRecorder/BUILD_INFO.txt" -Encoding utf8
+
+      - name: Package portable ZIP
+        shell: pwsh
+        run: |
+          Compress-Archive -Path publish/SimpleRecorder/* -DestinationPath SimpleRecorder_Portable.zip -Force
+          if (-not (Test-Path "SimpleRecorder_Portable.zip")) {
+            throw "SimpleRecorder_Portable.zip was not created."
+          }
+
+      - name: Ensure Inno Setup is installed
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = (Get-ChildItem 'C:\Program Files (x86)\Inno Setup *\ISCC.exe' -ErrorAction SilentlyContinue | Select-Object -Last 1).FullName
+          }
+          if (-not $iscc) {
+            throw "Inno Setup compiler (ISCC.exe) was not found."
+          }
+          "ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Compile Windows Installer
+        shell: pwsh
+        run: |
+          & $env:ISCC installer\SimpleRecorder.iss /DMyAppVersion=1.0.0
+          if (-not (Test-Path "installer/Output/SimpleRecorder_Setup.exe")) {
+            throw "SimpleRecorder_Setup.exe was not produced."
+          }
+
+      - name: Upload Portable Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SimpleRecorder-Windows-x64
+          path: |
+            SimpleRecorder/SimpleRecorder_Portable.zip
+            SimpleRecorder/README.md
+          if-no-files-found: error
+
+      - name: Upload Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SimpleRecorder-Installer
+          path: |
+            SimpleRecorder/installer/Output/SimpleRecorder_Setup.exe
+            SimpleRecorder/README.md
+          if-no-files-found: error
