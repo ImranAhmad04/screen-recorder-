@@ -1,7 +1,7 @@
 <Window x:Class="SimpleRecorder.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Simple Recorder" Height="560" Width="450"
+        Title="Simple Recorder" Height="600" Width="450"
         WindowStartupLocation="CenterScreen"
         ResizeMode="CanMinimize"
         Background="{StaticResource SurfaceBrush}"
@@ -48,7 +48,8 @@
             <TextBlock x:Name="SubStatusText" Text="Ready to record"
                        FontSize="13" Foreground="{StaticResource TextSecondaryBrush}"
                        HorizontalAlignment="Center" Margin="0,8,0,0"
-                       TextAlignment="Center" TextWrapping="Wrap" MaxWidth="380"/>
+                       TextAlignment="Center" TextWrapping="Wrap"
+                       MaxWidth="380" MaxHeight="56" TextTrimming="CharacterEllipsis"/>
         </StackPanel>
 
         <!-- MAIN CONTROLS -->

@@ -70,6 +70,7 @@ const AUDIT_FIXES = [
   'Replaced hardcoded 1920x1080 with real primary monitor resolution (even-aligned for H.264) and dedicated GPU copy texture.',
   'Fixed Pause/Resume timer math bug and silent-audio timestamp drift so video & audio remain synchronized across pause cycles.',
   'Added async Stop & Save, settings lock during recording, System Audio ON / Microphone OFF defaults, native OpenFolderDialog, and safe OnClosing save.',
+  'Isolated all screen capture, WASAPI audio, and Media Foundation COM calls onto MTA threads with a dedicated encoder worker (fixing RPC_E_WRONG_THREAD) and per-frame GPU texture handoff.',
 ];
 
 export default function App() {

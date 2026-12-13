@@ -1,4 +1,5 @@
 using System.IO;
+using System.Windows;
 using System.Windows.Threading;
 using SimpleRecorder.Models;
 using SimpleRecorder.Services;
@@ -10,39 +11,44 @@ public sealed class MainViewModel : IDisposable
     private readonly RecordingService _recorder = new();
     private readonly DispatcherTimer _uiTimer;
     private RecordingState _state = RecordingState.Idle;
+    private bool _isStarting;
 
     public RecordingState State => _state;
     public string TimerText => _recorder.Elapsed.ToString(@"hh\:mm\:ss");
 
-    public string StatusText => _state switch
-    {
-        RecordingState.Idle => "Idle",
-        RecordingState.Recording => "Recording",
-        RecordingState.Paused => "Paused",
-        RecordingState.Stopping => "Stopping",
-        RecordingState.Saving => "Saving…",
-        RecordingState.Completed => "Saved",
-        RecordingState.Error => "Error",
-        _ => string.Empty
-    };
+    public string StatusText => _isStarting
+        ? "Starting"
+        : _state switch
+        {
+            RecordingState.Idle => "Idle",
+            RecordingState.Recording => "Recording",
+            RecordingState.Paused => "Paused",
+            RecordingState.Stopping => "Stopping",
+            RecordingState.Saving => "Saving…",
+            RecordingState.Completed => "Saved",
+            RecordingState.Error => "Error",
+            _ => string.Empty
+        };
 
-    public string SubStatusText => _state switch
-    {
-        RecordingState.Recording => string.IsNullOrEmpty(WarningMessage)
-            ? "Capturing primary display"
-            : $"Capturing ({WarningMessage})",
-        RecordingState.Paused => "Paused — timer frozen",
-        RecordingState.Stopping => "Stopping capture…",
-        RecordingState.Saving => "Finalizing MP4 video…",
-        RecordingState.Completed => "Recording saved successfully",
-        RecordingState.Error => string.IsNullOrEmpty(ErrorMessage) ? "Recording error" : ErrorMessage,
-        _ => "Ready to record"
-    };
+    public string SubStatusText => _isStarting
+        ? "Initializing screen & audio capture…"
+        : _state switch
+        {
+            RecordingState.Recording => string.IsNullOrEmpty(WarningMessage)
+                ? "Capturing primary display"
+                : $"Capturing ({WarningMessage})",
+            RecordingState.Paused => "Paused — timer frozen",
+            RecordingState.Stopping => "Stopping capture…",
+            RecordingState.Saving => "Finalizing MP4 video…",
+            RecordingState.Completed => "Recording saved successfully",
+            RecordingState.Error => string.IsNullOrEmpty(ErrorMessage) ? "Recording error" : ErrorMessage,
+            _ => "Ready to record"
+        };
 
-    public bool CanRecord => _state is RecordingState.Idle or RecordingState.Completed or RecordingState.Error;
-    public bool CanPause => _state == RecordingState.Recording;
-    public bool CanResume => _state == RecordingState.Paused;
-    public bool CanStop => _state is RecordingState.Recording or RecordingState.Paused;
+    public bool CanRecord => !_isStarting && _state is RecordingState.Idle or RecordingState.Completed or RecordingState.Error;
+    public bool CanPause => !_isStarting && _state == RecordingState.Recording;
+    public bool CanResume => !_isStarting && _state == RecordingState.Paused;
+    public bool CanStop => !_isStarting && _state is RecordingState.Recording or RecordingState.Paused;
     public bool CanEditSettings => CanRecord;
 
     public string SaveFolder { get; set; } = FileSaveService.DefaultFolder;
@@ -60,29 +66,40 @@ public sealed class MainViewModel : IDisposable
 
         _recorder.StateChanged += () =>
         {
-            _state = _recorder.State;
-            Updated?.Invoke();
+            DispatchToUi(() =>
+            {
+                _state = _recorder.State;
+                Updated?.Invoke();
+            });
         };
 
-        _recorder.RuntimeError += async msg =>
+        _recorder.RuntimeError += msg =>
         {
-            ErrorMessage = msg;
-            _uiTimer.Stop();
-            try
+            DispatchToUi(async () =>
             {
-                if (_recorder.State is RecordingState.Recording or RecordingState.Paused)
-                    await StopAndSaveAsync();
-            }
-            catch
-            {
-                // Keep original runtime error message.
-            }
-            _state = RecordingState.Error;
-            Updated?.Invoke();
+                if (_state == RecordingState.Error) return;
+
+                string clean = CleanErrorMessage(msg);
+                ErrorMessage = clean;
+                _uiTimer.Stop();
+                try
+                {
+                    if (_recorder.State is RecordingState.Recording or RecordingState.Paused)
+                    {
+                        await Task.Run(() => _recorder.StopAndSave());
+                    }
+                }
+                catch
+                {
+                    // Preserve the original runtime error message.
+                }
+                _state = RecordingState.Error;
+                Updated?.Invoke();
+            });
         };
     }
 
-    public void StartRecording(bool mic, bool systemAudio)
+    public async Task StartRecordingAsync(bool mic, bool systemAudio)
     {
         if (!CanRecord) return;
 
@@ -95,21 +112,27 @@ public sealed class MainViewModel : IDisposable
 
         string path = FileSaveService.GeneratePath(SaveFolder);
 
+        _isStarting = true;
+        Updated?.Invoke();
+
         try
         {
-            _recorder.Start(path, mic, systemAudio, fps: 30);
+            await _recorder.StartAsync(path, mic, systemAudio, fps: 30);
             WarningMessage = _recorder.WarningMessage;
             _state = RecordingState.Recording;
             _uiTimer.Start();
-            Updated?.Invoke();
         }
         catch (Exception ex)
         {
             _uiTimer.Stop();
-            ErrorMessage = ex.Message;
+            ErrorMessage = CleanErrorMessage(ex.Message);
             _state = RecordingState.Error;
+            throw new InvalidOperationException(ErrorMessage, ex);
+        }
+        finally
+        {
+            _isStarting = false;
             Updated?.Invoke();
-            throw;
         }
     }
 
@@ -154,11 +177,32 @@ public sealed class MainViewModel : IDisposable
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            ErrorMessage = CleanErrorMessage(ex.Message);
             _state = RecordingState.Error;
             Updated?.Invoke();
             throw;
         }
+    }
+
+    private static string CleanErrorMessage(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return "Recording failed.";
+
+        var distinctLines = raw
+            .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.Ordinal);
+
+        return string.Join(" ", distinctLines);
+    }
+
+    private static void DispatchToUi(Action action)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher == null || dispatcher.CheckAccess())
+            action();
+        else
+            dispatcher.InvokeAsync(action);
     }
 
     public void Dispose()

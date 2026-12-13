@@ -18,8 +18,6 @@ public partial class App : Application
                 MessageBoxImage.Error);
             args.Handled = true;
         };
-
-        MfInterop.EnsureMfStarted();
     }
 
     protected override void OnExit(ExitEventArgs e)

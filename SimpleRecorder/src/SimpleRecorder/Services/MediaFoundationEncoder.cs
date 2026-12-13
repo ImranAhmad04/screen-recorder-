@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using SimpleRecorder.Helpers;
 using Vortice.Direct3D11;
@@ -6,15 +7,78 @@ namespace SimpleRecorder.Services;
 
 public sealed class MediaFoundationEncoder : IDisposable
 {
+    private readonly BlockingCollection<Action> _workQueue = new();
+    private readonly Thread _workerThread;
+    private readonly ManualResetEventSlim _workerFinished = new(false);
+
     private IMFDXGIDeviceManager? _dxgiManager;
     private IMFSinkWriter? _writer;
-    private readonly object _writeLock = new();
     private uint _videoStreamIndex;
     private uint _audioStreamIndex;
     private bool _hasAudio;
     private int _audioSampleRate = 48000;
     private int _audioChannels = 2;
     private bool _finalized;
+    private volatile bool _disposed;
+    private int _pendingVideoFrames;
+
+    public event Action<string>? EncodingError;
+
+    public MediaFoundationEncoder()
+    {
+        _workerThread = new Thread(WorkerLoop)
+        {
+            IsBackground = true,
+            Name = "SimpleRecorder.MfEncoder"
+        };
+        // Media Foundation COM objects and WinRT D3D sharing require MTA, never the WPF STA UI thread.
+        _workerThread.SetApartmentState(ApartmentState.MTA);
+        _workerThread.Start();
+    }
+
+    private void WorkerLoop()
+    {
+        try
+        {
+            foreach (var action in _workQueue.GetConsumingEnumerable())
+            {
+                action();
+            }
+        }
+        finally
+        {
+            CleanupNative();
+            _workerFinished.Set();
+        }
+    }
+
+    private void RunSync(Action action)
+    {
+        if (_disposed)
+            throw new ObjectDisposedException(nameof(MediaFoundationEncoder));
+
+        Exception? captured = null;
+        using var done = new ManualResetEventSlim(false);
+        _workQueue.Add(() =>
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                captured = ex;
+            }
+            finally
+            {
+                done.Set();
+            }
+        });
+        done.Wait();
+
+        if (captured != null)
+            throw captured;
+    }
 
     public void Initialize(
         string outputPath,
@@ -25,6 +89,27 @@ public sealed class MediaFoundationEncoder : IDisposable
         bool hasAudio,
         int audioSampleRate = 48000,
         int audioChannels = 2)
+    {
+        RunSync(() => InitializeOnWorker(
+            outputPath,
+            d3dDevice,
+            width,
+            height,
+            fps,
+            hasAudio,
+            audioSampleRate,
+            audioChannels));
+    }
+
+    private void InitializeOnWorker(
+        string outputPath,
+        ID3D11Device d3dDevice,
+        int width,
+        int height,
+        int fps,
+        bool hasAudio,
+        int audioSampleRate,
+        int audioChannels)
     {
         MfInterop.EnsureMfStarted();
         _audioSampleRate = audioSampleRate;
@@ -143,74 +228,149 @@ public sealed class MediaFoundationEncoder : IDisposable
         }
     }
 
-    public void WriteVideoSample(IMFSample sample)
+    public void WriteVideoFrame(ID3D11Texture2D frameTexture, long timestamp100ns, long duration100ns)
     {
-        lock (_writeLock)
+        if (_disposed || _workQueue.IsAddingCompleted)
         {
-            if (_writer == null || _finalized) return;
+            frameTexture.Dispose();
+            return;
+        }
+
+        // Prevent unbounded GPU texture accumulation if the encoder is momentarily busy.
+        if (Interlocked.Increment(ref _pendingVideoFrames) > 8)
+        {
+            Interlocked.Decrement(ref _pendingVideoFrames);
+            frameTexture.Dispose();
+            return;
+        }
+
+        try
+        {
+            _workQueue.Add(() =>
+            {
+                try
+                {
+                    WriteVideoFrameOnWorker(frameTexture, timestamp100ns, duration100ns);
+                }
+                finally
+                {
+                    Interlocked.Decrement(ref _pendingVideoFrames);
+                    frameTexture.Dispose();
+                }
+            });
+        }
+        catch
+        {
+            Interlocked.Decrement(ref _pendingVideoFrames);
+            frameTexture.Dispose();
+        }
+    }
+
+    private void WriteVideoFrameOnWorker(ID3D11Texture2D frameTexture, long timestamp100ns, long duration100ns)
+    {
+        if (_writer == null || _finalized) return;
+
+        IMFSample? sample = null;
+        try
+        {
+            Marshal.ThrowExceptionForHR(
+                MfInterop.MFCreateVideoSampleFromSurface(frameTexture.NativePointer, out sample));
+            Marshal.ThrowExceptionForHR(sample.SetSampleTime(timestamp100ns));
+            Marshal.ThrowExceptionForHR(sample.SetSampleDuration(duration100ns));
             Marshal.ThrowExceptionForHR(_writer.WriteSample(_videoStreamIndex, sample));
+        }
+        catch (Exception ex)
+        {
+            EncodingError?.Invoke($"Video encoding error: {ex.Message}");
+        }
+        finally
+        {
+            MfInterop.SafeRelease(sample);
         }
     }
 
     public void WriteAudioSamples(byte[] pcm16, int byteCount, long timestamp100ns)
     {
-        if (!_hasAudio) return;
+        if (!_hasAudio || _disposed || _workQueue.IsAddingCompleted) return;
 
-        lock (_writeLock)
+        var copy = new byte[byteCount];
+        Buffer.BlockCopy(pcm16, 0, copy, 0, byteCount);
+
+        try
         {
-            if (_writer == null || _finalized) return;
+            _workQueue.Add(() => WriteAudioSamplesOnWorker(copy, byteCount, timestamp100ns));
+        }
+        catch
+        {
+            // Ignore when shutting down.
+        }
+    }
 
-            IMFMediaBuffer? buffer = null;
-            IMFSample? sample = null;
+    private void WriteAudioSamplesOnWorker(byte[] pcm16, int byteCount, long timestamp100ns)
+    {
+        if (!_hasAudio || _writer == null || _finalized) return;
+
+        IMFMediaBuffer? buffer = null;
+        IMFSample? sample = null;
+        try
+        {
+            Marshal.ThrowExceptionForHR(MfInterop.MFCreateMemoryBuffer((uint)byteCount, out buffer));
+            Marshal.ThrowExceptionForHR(buffer.Lock(out IntPtr ptr, out _, out _));
             try
             {
-                Marshal.ThrowExceptionForHR(MfInterop.MFCreateMemoryBuffer((uint)byteCount, out buffer));
-                Marshal.ThrowExceptionForHR(buffer.Lock(out IntPtr ptr, out _, out _));
-                try
-                {
-                    Marshal.Copy(pcm16, 0, ptr, byteCount);
-                }
-                finally
-                {
-                    Marshal.ThrowExceptionForHR(buffer.Unlock());
-                }
-
-                Marshal.ThrowExceptionForHR(buffer.SetCurrentLength((uint)byteCount));
-                Marshal.ThrowExceptionForHR(MfInterop.MFCreateSample(out sample));
-                Marshal.ThrowExceptionForHR(sample.AddBuffer(buffer));
-                Marshal.ThrowExceptionForHR(sample.SetSampleTime(timestamp100ns));
-
-                long duration = (long)byteCount * 10_000_000L / (_audioSampleRate * _audioChannels * 2L);
-                Marshal.ThrowExceptionForHR(sample.SetSampleDuration(duration));
-
-                Marshal.ThrowExceptionForHR(_writer.WriteSample(_audioStreamIndex, sample));
+                Marshal.Copy(pcm16, 0, ptr, byteCount);
             }
             finally
             {
-                MfInterop.SafeRelease(sample);
-                MfInterop.SafeRelease(buffer);
+                Marshal.ThrowExceptionForHR(buffer.Unlock());
             }
+
+            Marshal.ThrowExceptionForHR(buffer.SetCurrentLength((uint)byteCount));
+            Marshal.ThrowExceptionForHR(MfInterop.MFCreateSample(out sample));
+            Marshal.ThrowExceptionForHR(sample.AddBuffer(buffer));
+            Marshal.ThrowExceptionForHR(sample.SetSampleTime(timestamp100ns));
+
+            long duration = (long)byteCount * 10_000_000L / (_audioSampleRate * _audioChannels * 2L);
+            Marshal.ThrowExceptionForHR(sample.SetSampleDuration(duration));
+
+            Marshal.ThrowExceptionForHR(_writer.WriteSample(_audioStreamIndex, sample));
+        }
+        catch (Exception ex)
+        {
+            EncodingError?.Invoke($"Audio encoding error: {ex.Message}");
+        }
+        finally
+        {
+            MfInterop.SafeRelease(sample);
+            MfInterop.SafeRelease(buffer);
         }
     }
 
     public void Complete()
     {
-        lock (_writeLock)
+        RunSync(() =>
         {
             if (_writer == null || _finalized) return;
             _finalized = true;
             Marshal.ThrowExceptionForHR(_writer.Finalize());
-        }
+        });
+    }
+
+    private void CleanupNative()
+    {
+        MfInterop.SafeRelease(_writer);
+        _writer = null;
+        MfInterop.SafeRelease(_dxgiManager);
+        _dxgiManager = null;
     }
 
     public void Dispose()
     {
-        lock (_writeLock)
-        {
-            MfInterop.SafeRelease(_writer);
-            _writer = null;
-            MfInterop.SafeRelease(_dxgiManager);
-            _dxgiManager = null;
-        }
+        if (_disposed) return;
+        _disposed = true;
+        _workQueue.CompleteAdding();
+        _workerFinished.Wait(5000);
+        _workQueue.Dispose();
+        _workerFinished.Dispose();
     }
 }

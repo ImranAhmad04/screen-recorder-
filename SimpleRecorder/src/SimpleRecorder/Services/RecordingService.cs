@@ -1,6 +1,6 @@
 using System.Diagnostics;
-using SimpleRecorder.Helpers;
 using SimpleRecorder.Models;
+using Vortice.Direct3D11;
 
 namespace SimpleRecorder.Services;
 
@@ -12,6 +12,8 @@ public sealed class RecordingService : IDisposable
     private Thread? _audioThread;
     private volatile bool _audioRunning;
     private volatile bool _isPaused;
+    private int _errorSignaled;
+    private int _fps = 30;
 
     private readonly object _clockLock = new();
     private long _sessionStartTicks;
@@ -40,7 +42,31 @@ public sealed class RecordingService : IDisposable
     public event Action? StateChanged;
     public event Action<string>? RuntimeError;
 
-    public void Start(string outputPath, bool mic, bool systemAudio, int fps = 30)
+    public Task StartAsync(string outputPath, bool mic, bool systemAudio, int fps = 30)
+    {
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var starter = new Thread(() =>
+        {
+            try
+            {
+                StartInternal(outputPath, mic, systemAudio, fps);
+                tcs.SetResult();
+            }
+            catch (Exception ex)
+            {
+                tcs.SetException(ex);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "SimpleRecorder.StartMta"
+        };
+        starter.SetApartmentState(ApartmentState.MTA);
+        starter.Start();
+        return tcs.Task;
+    }
+
+    private void StartInternal(string outputPath, bool mic, bool systemAudio, int fps)
     {
         if (State is not (RecordingState.Idle or RecordingState.Completed or RecordingState.Error))
             throw new InvalidOperationException("Recorder is currently busy.");
@@ -48,18 +74,21 @@ public sealed class RecordingService : IDisposable
         CleanupSession();
         OutputPath = outputPath;
         WarningMessage = null;
+        _fps = fps;
+        Interlocked.Exchange(ref _errorSignaled, 0);
 
         try
         {
             _screen = new ScreenCaptureService(GetActiveMfTime100ns);
             _screen.InitializePrimaryDisplay();
-            _screen.ErrorOccurred += OnCaptureError;
+            _screen.ErrorOccurred += RaiseRuntimeError;
 
             _audio = new AudioCaptureService(mic, systemAudio);
             WarningMessage = _audio.WarningMessage;
             _audio.WarningOccurred += msg => WarningMessage = msg;
 
             _encoder = new MediaFoundationEncoder();
+            _encoder.EncodingError += RaiseRuntimeError;
             _encoder.Initialize(
                 outputPath,
                 _screen.D3DDevice,
@@ -68,7 +97,7 @@ public sealed class RecordingService : IDisposable
                 fps,
                 _audio.HasAudio);
 
-            _screen.FrameReady += OnVideoFrameReady;
+            _screen.FrameTextureReady += OnVideoFrameReady;
 
             lock (_clockLock)
             {
@@ -87,6 +116,7 @@ public sealed class RecordingService : IDisposable
                     IsBackground = true,
                     Name = "SimpleRecorder.AudioLoop"
                 };
+                _audioThread.SetApartmentState(ApartmentState.MTA);
                 _audioThread.Start();
             }
 
@@ -101,21 +131,25 @@ public sealed class RecordingService : IDisposable
         }
     }
 
-    private void OnVideoFrameReady(IMFSample sample)
+    private void OnVideoFrameReady(ID3D11Texture2D frameTexture, long timestamp100ns)
     {
-        try
+        var encoder = _encoder;
+        if (encoder == null)
         {
-            _encoder?.WriteVideoSample(sample);
+            frameTexture.Dispose();
+            return;
         }
-        catch (Exception ex)
-        {
-            RuntimeError?.Invoke($"Video encoding error: {ex.Message}");
-        }
+
+        long frameDuration = 10_000_000L / Math.Max(1, _fps);
+        encoder.WriteVideoFrame(frameTexture, timestamp100ns, frameDuration);
     }
 
-    private void OnCaptureError(string message)
+    private void RaiseRuntimeError(string message)
     {
-        RuntimeError?.Invoke(message);
+        if (Interlocked.Exchange(ref _errorSignaled, 1) == 0)
+        {
+            RuntimeError?.Invoke(message);
+        }
     }
 
     private void AudioLoop()
@@ -167,7 +201,7 @@ public sealed class RecordingService : IDisposable
             }
             catch (Exception ex)
             {
-                RuntimeError?.Invoke($"Audio encoding error: {ex.Message}");
+                RaiseRuntimeError($"Audio encoding error: {ex.Message}");
                 break;
             }
 
@@ -278,14 +312,14 @@ public sealed class RecordingService : IDisposable
         _audioThread?.Join(1000);
         _audioThread = null;
 
-        _encoder?.Dispose();
-        _encoder = null;
+        _screen?.Dispose();
+        _screen = null;
 
         _audio?.Dispose();
         _audio = null;
 
-        _screen?.Dispose();
-        _screen = null;
+        _encoder?.Dispose();
+        _encoder = null;
     }
 
     public void Dispose()

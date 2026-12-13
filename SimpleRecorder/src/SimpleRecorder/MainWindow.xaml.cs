@@ -42,6 +42,8 @@ public partial class MainWindow : Window
 
         if (_vm.HasSavedFile && !string.IsNullOrEmpty(_vm.LastSavedPath))
             OutputText.Text = $"Saved: {_vm.LastSavedPath}";
+        else if (_vm.State == RecordingState.Error)
+            OutputText.Text = string.Empty;
 
         StatusDot.Fill = _vm.State switch
         {
@@ -53,17 +55,18 @@ public partial class MainWindow : Window
         };
     }
 
-    private void RecordButton_Click(object sender, RoutedEventArgs e)
+    private async void RecordButton_Click(object sender, RoutedEventArgs e)
     {
         try
         {
-            _vm.StartRecording(
-                MicCheckBox.IsChecked == true,
-                SystemAudioCheckBox.IsChecked == true);
+            bool mic = MicCheckBox.IsChecked == true;
+            bool systemAudio = SystemAudioCheckBox.IsChecked == true;
             OutputText.Text = $"Recording to: {_vm.SaveFolder}";
+            await _vm.StartRecordingAsync(mic, systemAudio);
         }
         catch (Exception ex)
         {
+            OutputText.Text = string.Empty;
             MessageBox.Show(
                 ex.Message,
                 "Cannot Start Recording",

@@ -23,7 +23,7 @@ public sealed class ScreenCaptureService : IDisposable
     private GraphicsCaptureItem? _item;
     private Direct3D11CaptureFramePool? _framePool;
     private GraphicsCaptureSession? _session;
-    private ID3D11Texture2D? _copyTexture;
+    private Texture2DDescription _copyDesc;
 
     private long _lastFrameTicks;
     private volatile bool _isPaused;
@@ -33,7 +33,7 @@ public sealed class ScreenCaptureService : IDisposable
     public int Width { get; private set; }
     public int Height { get; private set; }
 
-    public event Action<IMFSample>? FrameReady;
+    public event Action<ID3D11Texture2D, long>? FrameTextureReady;
     public event Action<string>? ErrorOccurred;
 
     public ScreenCaptureService(Func<long> getActiveMfTime100ns)
@@ -57,7 +57,7 @@ public sealed class ScreenCaptureService : IDisposable
         Width = Math.Max(2, _item.Size.Width & ~1);
         Height = Math.Max(2, _item.Size.Height & ~1);
 
-        var desc = new Texture2DDescription
+        _copyDesc = new Texture2DDescription
         {
             Width = (uint)Width,
             Height = (uint)Height,
@@ -70,13 +70,11 @@ public sealed class ScreenCaptureService : IDisposable
             CPUAccessFlags = CpuAccessFlags.None,
             MiscFlags = ResourceOptionFlags.None
         };
-
-        _copyTexture = _d3dDevice.CreateTexture2D(desc);
     }
 
     public void Start()
     {
-        if (_item == null || _copyTexture == null)
+        if (_item == null)
             InitializePrimaryDisplay();
 
         _framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(
@@ -147,11 +145,12 @@ public sealed class ScreenCaptureService : IDisposable
     {
         if (!_running || _isPaused) return;
 
-        IMFSample? sample = null;
+        ID3D11Texture2D? frameTexture = null;
+        bool handedOff = false;
         try
         {
             using var frame = sender.TryGetNextFrame();
-            if (frame == null || _copyTexture == null) return;
+            if (frame == null) return;
 
             long now = Stopwatch.GetTimestamp();
             long minInterval = Stopwatch.Frequency / 30;
@@ -162,16 +161,17 @@ public sealed class ScreenCaptureService : IDisposable
             long mfTime = _getActiveMfTime100ns();
 
             using var sourceTexture = D3D11Interop.ExtractTexture(frame.Surface);
+            frameTexture = _d3dDevice.CreateTexture2D(_copyDesc);
             var sourceBox = new Box(0, 0, 0, Width, Height, 1);
-            _d3dContext.CopySubresourceRegion(_copyTexture, 0, 0, 0, 0, sourceTexture, 0, sourceBox);
+            _d3dContext.CopySubresourceRegion(frameTexture, 0, 0, 0, 0, sourceTexture, 0, sourceBox);
             _d3dContext.Flush();
 
-            Marshal.ThrowExceptionForHR(
-                MfInterop.MFCreateVideoSampleFromSurface(_copyTexture.NativePointer, out sample));
-            Marshal.ThrowExceptionForHR(sample.SetSampleTime(mfTime));
-            Marshal.ThrowExceptionForHR(sample.SetSampleDuration(10_000_000L / 30L));
-
-            FrameReady?.Invoke(sample);
+            var handler = FrameTextureReady;
+            if (handler != null)
+            {
+                handedOff = true;
+                handler(frameTexture, mfTime);
+            }
         }
         catch (Exception ex)
         {
@@ -183,7 +183,10 @@ public sealed class ScreenCaptureService : IDisposable
         }
         finally
         {
-            MfInterop.SafeRelease(sample);
+            if (!handedOff)
+            {
+                frameTexture?.Dispose();
+            }
         }
     }
 
@@ -233,8 +236,6 @@ public sealed class ScreenCaptureService : IDisposable
     public void Dispose()
     {
         Stop();
-        _copyTexture?.Dispose();
-        _copyTexture = null;
         _winrtDevice.Dispose();
         _d3dContext.Dispose();
         _d3dDevice.Dispose();
