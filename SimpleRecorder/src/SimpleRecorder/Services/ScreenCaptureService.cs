@@ -67,7 +67,7 @@ public sealed class ScreenCaptureService : IDisposable
             SampleDescription = new SampleDescription(1, 0),
             Usage = ResourceUsage.Default,
             BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
-            CpuAccessFlags = CpuAccessFlags.None,
+            CPUAccessFlags = CpuAccessFlags.None,
             MiscFlags = ResourceOptionFlags.None
         };
 
@@ -88,13 +88,16 @@ public sealed class ScreenCaptureService : IDisposable
         _session = _framePool.CreateCaptureSession(_item);
 
         // IsCursorCaptureEnabled requires Windows 10 2004 (19041); skip gracefully on 1903/1909.
-        try
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
         {
-            _session.IsCursorCaptureEnabled = true;
-        }
-        catch
-        {
-            // Ignore on Windows 10 1903/1909 builds.
+            try
+            {
+                _session.IsCursorCaptureEnabled = true;
+            }
+            catch
+            {
+                // Ignore if cursor capture toggle is unavailable.
+            }
         }
 
         _framePool.FrameArrived += OnFrameArrived;
