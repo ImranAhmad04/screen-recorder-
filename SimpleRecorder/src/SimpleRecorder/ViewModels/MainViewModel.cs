@@ -17,16 +17,16 @@ public sealed class MainViewModel : IDisposable
     public string TimerText => _recorder.Elapsed.ToString(@"hh\:mm\:ss");
 
     public string StatusText => _isStarting
-        ? "Starting"
+        ? "Starting Recording"
         : _state switch
         {
-            RecordingState.Idle => "Ready",
-            RecordingState.Recording => "Recording",
-            RecordingState.Paused => "Paused",
+            RecordingState.Idle => "Recording Ready",
+            RecordingState.Recording => "Recording Active",
+            RecordingState.Paused => "Recording Paused",
             RecordingState.Stopping => "Stopping",
-            RecordingState.Saving => "Saving…",
-            RecordingState.Completed => "Saved",
-            RecordingState.Error => "Error",
+            RecordingState.Saving => "Saving MP4…",
+            RecordingState.Completed => "Recording Saved",
+            RecordingState.Error => "Recording Error",
             _ => string.Empty
         };
 
@@ -42,7 +42,7 @@ public sealed class MainViewModel : IDisposable
             RecordingState.Saving => "Finalizing MP4 file…",
             RecordingState.Completed => "Saved successfully",
             RecordingState.Error => string.IsNullOrEmpty(ErrorMessage) ? "Recording error" : ErrorMessage,
-            _ => "Primary display · MP4 (H.264)"
+            _ => "Ready to record"
         };
 
     public bool CanRecord => !_isStarting && _state is RecordingState.Idle or RecordingState.Completed or RecordingState.Error;

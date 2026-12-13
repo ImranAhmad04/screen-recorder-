@@ -63,7 +63,7 @@ const AUDIT_FIXES = [
   'Isolated capture, WASAPI audio, and Media Foundation encoding onto MTA threads with a dedicated encoder worker.',
   'Replaced MFCreateVideoSampleFromSurface with native mfplat.dll MFCreateDXGISurfaceBuffer, IMF2DBuffer, and MFCreateSample.',
   'Corrected IMFSinkWriter COM vtable layout (Finalize before GetServiceForStream and GetStatistics), resolving E_INVALIDARG on Save.',
-  'Restyled the Windows desktop application to a restrained corporate layout with hairline dividers and tabular numerals.',
+  'Updated the Windows desktop application UI to match the requested dark-navy corporate window design with custom chrome, camera ring emblem, pill controls, and 2-column Settings card.',
 ];
 
 export default function App() {

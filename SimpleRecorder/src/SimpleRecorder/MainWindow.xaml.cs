@@ -11,6 +11,9 @@ namespace SimpleRecorder;
 
 public partial class MainWindow : Window
 {
+    private static readonly Geometry PauseIconGeometry = Geometry.Parse("M0,0 L2.5,0 L2.5,11 L0,11 Z M5.5,0 L8,0 L8,11 L5.5,11 Z");
+    private static readonly Geometry PlayIconGeometry = Geometry.Parse("M0,0 L9,5.5 L0,11 Z");
+
     private readonly MainViewModel _vm = new();
     private bool _isClosingSafely;
 
@@ -32,7 +35,8 @@ public partial class MainWindow : Window
         RecordButton.IsEnabled = _vm.CanRecord;
         PauseButton.IsEnabled = _vm.CanPause || _vm.CanResume;
         StopButton.IsEnabled = _vm.CanStop;
-        PauseButton.Content = _vm.CanResume ? "Resume" : "Pause";
+        PauseLabel.Text = _vm.CanResume ? "Resume" : "Pause";
+        PauseGlyph.Data = _vm.CanResume ? PlayIconGeometry : PauseIconGeometry;
 
         MicCheckBox.IsEnabled = _vm.CanEditSettings;
         SystemAudioCheckBox.IsEnabled = _vm.CanEditSettings;
@@ -45,15 +49,24 @@ public partial class MainWindow : Window
         else if (_vm.State == RecordingState.Error)
             OutputText.Text = string.Empty;
 
-        StatusText.Foreground = _vm.State switch
+        StatusDot.Fill = _vm.State switch
         {
             RecordingState.Recording => new SolidColorBrush(Color.FromRgb(239, 68, 68)),
             RecordingState.Paused => new SolidColorBrush(Color.FromRgb(234, 179, 8)),
             RecordingState.Completed => new SolidColorBrush(Color.FromRgb(34, 197, 94)),
             RecordingState.Error => new SolidColorBrush(Color.FromRgb(239, 68, 68)),
-            _ => new SolidColorBrush(Color.FromRgb(156, 163, 175))
+            _ => new SolidColorBrush(Color.FromRgb(239, 68, 68))
         };
     }
+
+    private void MinimizeButton_Click(object sender, RoutedEventArgs e) =>
+        WindowState = WindowState.Minimized;
+
+    private void MaximizeRestoreButton_Click(object sender, RoutedEventArgs e) =>
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
+    private void CloseButton_Click(object sender, RoutedEventArgs e) =>
+        Close();
 
     private async void RecordButton_Click(object sender, RoutedEventArgs e)
     {
