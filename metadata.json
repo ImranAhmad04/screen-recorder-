@@ -1,0 +1,6 @@
+{
+  "name": "Simple Recorder — C# Source Kit",
+  "description": "Repaired native Windows 10 C# WPF Simple Recorder source repository packager and GitHub Actions cloud build guide.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

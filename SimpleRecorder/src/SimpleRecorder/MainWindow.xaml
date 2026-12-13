@@ -1,0 +1,157 @@
+<Window x:Class="SimpleRecorder.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Simple Recorder" Height="560" Width="450"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="CanMinimize"
+        Background="{StaticResource SurfaceBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}"
+        FontFamily="Segoe UI">
+
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- HEADER -->
+        <Grid Grid.Row="0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Ellipse x:Name="StatusDot" Width="10" Height="10"
+                         Fill="{StaticResource TextSecondaryBrush}" Margin="0,0,10,0"/>
+                <TextBlock Text="Simple Recorder" FontSize="18" FontWeight="SemiBold"/>
+            </StackPanel>
+
+            <Border Grid.Column="1" Background="{StaticResource CardBrush}"
+                    BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                    CornerRadius="6" Padding="10,4" VerticalAlignment="Center">
+                <TextBlock x:Name="StatusText" Text="Idle" FontSize="12"
+                           FontWeight="Medium"
+                           Foreground="{StaticResource TextSecondaryBrush}"/>
+            </Border>
+        </Grid>
+
+        <!-- CENTER TIMER -->
+        <StackPanel Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="0,12">
+            <TextBlock x:Name="TimerText" Text="00:00:00"
+                       FontSize="54" FontWeight="Light"
+                       HorizontalAlignment="Center"
+                       FontFamily="Consolas"/>
+            <TextBlock x:Name="SubStatusText" Text="Ready to record"
+                       FontSize="13" Foreground="{StaticResource TextSecondaryBrush}"
+                       HorizontalAlignment="Center" Margin="0,8,0,0"
+                       TextAlignment="Center" TextWrapping="Wrap" MaxWidth="380"/>
+        </StackPanel>
+
+        <!-- MAIN CONTROLS -->
+        <UniformGrid Grid.Row="2" Rows="1" Columns="3" Height="52" Margin="0,4,0,18">
+            <Button x:Name="RecordButton" Content="● RECORD"
+                    Click="RecordButton_Click"
+                    Style="{StaticResource RoundedActionButton}"
+                    Background="{StaticResource AccentBrush}" Foreground="White"
+                    Margin="0,0,6,0"/>
+
+            <Button x:Name="PauseButton" Content="❚❚ PAUSE"
+                    Click="PauseButton_Click"
+                    Style="{StaticResource RoundedActionButton}"
+                    Background="{StaticResource CardBrush}" Foreground="{StaticResource TextPrimaryBrush}"
+                    BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                    Margin="3,0" IsEnabled="False"/>
+
+            <Button x:Name="StopButton" Content="■ STOP &amp; SAVE"
+                    Click="StopButton_Click"
+                    Style="{StaticResource RoundedActionButton}"
+                    Background="{StaticResource PrimaryActionBrush}" Foreground="White"
+                    Margin="6,0,0,0" IsEnabled="False"/>
+        </UniformGrid>
+
+        <!-- SETTINGS -->
+        <Border Grid.Row="3" Background="{StaticResource CardBrush}"
+                BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
+                CornerRadius="10" Padding="16" Margin="0,0,0,14">
+            <StackPanel>
+                <TextBlock Text="SETTINGS" FontSize="10" FontWeight="SemiBold"
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           Margin="0,0,0,12"/>
+
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="System Audio" VerticalAlignment="Center" FontSize="13"/>
+                    <CheckBox x:Name="SystemAudioCheckBox" Grid.Column="1"
+                              Style="{StaticResource ModernToggleSwitch}"
+                              IsChecked="True" VerticalAlignment="Center"/>
+                </Grid>
+
+                <Grid Margin="0,0,0,14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="Microphone" VerticalAlignment="Center" FontSize="13"/>
+                    <CheckBox x:Name="MicCheckBox" Grid.Column="1"
+                              Style="{StaticResource ModernToggleSwitch}"
+                              IsChecked="False" VerticalAlignment="Center"/>
+                </Grid>
+
+                <TextBlock Text="Save location" FontSize="11"
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           Margin="0,0,0,6"/>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="SavePathTextBox" IsReadOnly="True"
+                             Background="{StaticResource InputBrush}"
+                             Foreground="{StaticResource TextSecondaryBrush}"
+                             BorderBrush="{StaticResource BorderBrush}"
+                             BorderThickness="1" Padding="8,6"
+                             FontSize="11" VerticalContentAlignment="Center"/>
+                    <Button x:Name="BrowseButton" Grid.Column="1" Content="Browse…"
+                            Click="BrowseButton_Click"
+                            Style="{StaticResource RoundedActionButton}"
+                            Margin="8,0,0,0" Padding="12,6"
+                            Background="{StaticResource InputBrush}"
+                            Foreground="{StaticResource TextPrimaryBrush}"
+                            BorderBrush="{StaticResource BorderBrush}"
+                            BorderThickness="1" FontSize="11" FontWeight="Normal"/>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- OUTPUT FOOTER -->
+        <Grid Grid.Row="4" MinHeight="32">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <TextBlock x:Name="OutputText" Text=""
+                       FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"
+                       TextWrapping="Wrap" VerticalAlignment="Center"
+                       Margin="0,0,8,0"/>
+
+            <Button x:Name="OpenFolderButton" Grid.Column="1"
+                    Content="Open Folder"
+                    Click="OpenFolderButton_Click"
+                    Style="{StaticResource RoundedActionButton}"
+                    Background="{StaticResource CardBrush}"
+                    Foreground="{StaticResource TextPrimaryBrush}"
+                    BorderBrush="{StaticResource BorderBrush}"
+                    BorderThickness="1"
+                    Padding="10,6" FontSize="11" FontWeight="Medium"
+                    Visibility="Collapsed"/>
+        </Grid>
+    </Grid>
+</Window>
