@@ -60,7 +60,12 @@ internal static class MfInterop
     public static extern int MFCreateMemoryBuffer(uint cbMaxLength, out IMFMediaBuffer ppBuffer);
 
     [DllImport("mfplat.dll", ExactSpelling = true)]
-    public static extern int MFCreateVideoSampleFromSurface(IntPtr pUnkSurface, out IMFSample ppSample);
+    public static extern int MFCreateDXGISurfaceBuffer(
+        [In] ref Guid riid,
+        IntPtr punkSurface,
+        uint uSubresourceIndex,
+        [MarshalAs(UnmanagedType.Bool)] bool fBottomUpWhenLinear,
+        out IMFMediaBuffer ppBuffer);
 
     [DllImport("mfplat.dll", ExactSpelling = true)]
     public static extern int MFCreateDXGIDeviceManager(out uint resetToken, out IMFDXGIDeviceManager ppDeviceManager);
@@ -245,6 +250,20 @@ public interface IMFMediaBuffer
     [PreserveSig] int GetCurrentLength(out uint pcbCurrentLength);
     [PreserveSig] int SetCurrentLength(uint cbCurrentLength);
     [PreserveSig] int GetMaxLength(out uint pcbMaxLength);
+}
+
+[ComImport]
+[Guid("7dc9d5f9-9ed9-44ec-9bbf-0600bb589fbb")]
+[InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IMF2DBuffer
+{
+    [PreserveSig] int Lock2D(out IntPtr ppbScanline0, out int plPitch);
+    [PreserveSig] int Unlock2D();
+    [PreserveSig] int GetScanline0AndPitch(out IntPtr pbScanline0, out int plPitch);
+    [PreserveSig] int IsContiguousFormat([MarshalAs(UnmanagedType.Bool)] out bool pfIsContiguous);
+    [PreserveSig] int GetContiguousLength(out uint pcbLength);
+    [PreserveSig] int ContiguousCopyTo(IntPtr pbDestBuffer, uint cbDestBuffer);
+    [PreserveSig] int ContiguousCopyFrom(IntPtr pbSrcBuffer, uint cbSrcBuffer);
 }
 
 [ComImport]

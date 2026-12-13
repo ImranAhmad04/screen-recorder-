@@ -266,15 +266,28 @@ public sealed class MediaFoundationEncoder : IDisposable
         }
     }
 
+    private static readonly Guid IidID3D11Texture2D = new("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
+
     private void WriteVideoFrameOnWorker(ID3D11Texture2D frameTexture, long timestamp100ns, long duration100ns)
     {
         if (_writer == null || _finalized) return;
 
+        IMFMediaBuffer? buffer = null;
         IMFSample? sample = null;
         try
         {
+            Guid iid = IidID3D11Texture2D;
             Marshal.ThrowExceptionForHR(
-                MfInterop.MFCreateVideoSampleFromSurface(frameTexture.NativePointer, out sample));
+                MfInterop.MFCreateDXGISurfaceBuffer(ref iid, frameTexture.NativePointer, 0, false, out buffer));
+
+            if (buffer is IMF2DBuffer buffer2d)
+            {
+                Marshal.ThrowExceptionForHR(buffer2d.GetContiguousLength(out uint length));
+                Marshal.ThrowExceptionForHR(buffer.SetCurrentLength(length));
+            }
+
+            Marshal.ThrowExceptionForHR(MfInterop.MFCreateSample(out sample));
+            Marshal.ThrowExceptionForHR(sample.AddBuffer(buffer));
             Marshal.ThrowExceptionForHR(sample.SetSampleTime(timestamp100ns));
             Marshal.ThrowExceptionForHR(sample.SetSampleDuration(duration100ns));
             Marshal.ThrowExceptionForHR(_writer.WriteSample(_videoStreamIndex, sample));
@@ -286,6 +299,7 @@ public sealed class MediaFoundationEncoder : IDisposable
         finally
         {
             MfInterop.SafeRelease(sample);
+            MfInterop.SafeRelease(buffer);
         }
     }
 

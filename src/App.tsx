@@ -71,6 +71,7 @@ const AUDIT_FIXES = [
   'Fixed Pause/Resume timer math bug and silent-audio timestamp drift so video & audio remain synchronized across pause cycles.',
   'Added async Stop & Save, settings lock during recording, System Audio ON / Microphone OFF defaults, native OpenFolderDialog, and safe OnClosing save.',
   'Isolated all screen capture, WASAPI audio, and Media Foundation COM calls onto MTA threads with a dedicated encoder worker (fixing RPC_E_WRONG_THREAD) and per-frame GPU texture handoff.',
+  'Replaced wrong mfplat.dll MFCreateVideoSampleFromSurface P/Invoke with native mfplat.dll MFCreateDXGISurfaceBuffer + IMF2DBuffer length binding + MFCreateSample.',
 ];
 
 export default function App() {
