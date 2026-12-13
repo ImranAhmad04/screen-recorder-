@@ -9,7 +9,7 @@ namespace SimpleRecorder.Helpers;
 
 internal static class D3D11Interop
 {
-    private static readonly Guid IidID3D11Texture2D = typeof(ID3D11Texture2D).GUID;
+    private static readonly Guid IidID3D11Texture2D = new("6f15aaf2-d208-4e89-9ab4-489535d34f9c");
 
     [DllImport("d3d11.dll", EntryPoint = "CreateDirect3D11DeviceFromDXGIDevice", SetLastError = true)]
     private static extern int CreateDirect3D11DeviceFromDXGIDevice(IntPtr dxgiDevice, out IntPtr graphicsDevice);
@@ -33,10 +33,17 @@ internal static class D3D11Interop
             FeatureLevel.Level_10_0
         ];
 
-        ID3D11Device device = D3D11.D3D11CreateDevice(
+        D3D11.D3D11CreateDevice(
+            null,
             DriverType.Hardware,
             DeviceCreationFlags.BgraSupport | DeviceCreationFlags.VideoSupport,
-            featureLevels);
+            featureLevels,
+            out ID3D11Device? device,
+            out _,
+            out _).CheckError();
+
+        if (device == null)
+            throw new InvalidOperationException("Failed to create Direct3D 11 hardware device.");
 
         using var multithread = device.QueryInterfaceOrNull<ID3D11Multithread>();
         multithread?.SetMultithreadProtected(true);

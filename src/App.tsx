@@ -61,10 +61,12 @@ const REPO_FILES: RepoFile[] = [
 ];
 
 const AUDIT_FIXES = [
-  'Added missing SimpleRecorder.sln so GitHub Actions dotnet restore succeeds.',
+  'Fixed GitHub Actions error NU1101 by replacing non-existent Vortice.Windows with Vortice.Direct3D11 (3.8.3), Vortice.DXGI (3.8.3), and NAudio (2.2.1).',
+  'Replaced Vortice.MediaFoundation dependency with self-contained Media Foundation COM interop (MfInterop.cs) using verified Windows SDK GUIDs and exact vtable order.',
+  'Added missing SimpleRecorder.sln and aligned GitHub Actions workflow paths for both root-pushed and standalone repositories.',
   'Fixed AudioCaptureService & AudioMixer compilation (BufferedWaveProvider + MonoToStereoSampleProvider + WdlResamplingSampleProvider).',
   'Fixed Media Foundation AAC bitrate (24,000 bytes/sec = 192 kbps instead of invalid 192,000 bytes/sec) and IMFDXGIDeviceManager sharing.',
-  'Fixed ScreenCaptureService WinRT-to-D3D11 extraction via IDirect3DDxgiInterfaceAccess and explicit IGraphicsCaptureItem IID.',
+  'Fixed ScreenCaptureService WinRT-to-D3D11 extraction via IDirect3DDxgiInterfaceAccess, CpuAccessFlags.None, and explicit IGraphicsCaptureItem IID.',
   'Replaced hardcoded 1920x1080 with real primary monitor resolution (even-aligned for H.264) and dedicated GPU copy texture.',
   'Fixed Pause/Resume timer math bug and silent-audio timestamp drift so video & audio remain synchronized across pause cycles.',
   'Added async Stop & Save, settings lock during recording, System Audio ON / Microphone OFF defaults, native OpenFolderDialog, and safe OnClosing save.',

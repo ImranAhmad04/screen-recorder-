@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using SimpleRecorder.Helpers;
 using Vortice.Direct3D11;
-using Vortice.MediaFoundation;
 
 namespace SimpleRecorder.Services;
 
@@ -10,8 +9,8 @@ public sealed class MediaFoundationEncoder : IDisposable
     private IMFDXGIDeviceManager? _dxgiManager;
     private IMFSinkWriter? _writer;
     private readonly object _writeLock = new();
-    private int _videoStreamIndex = -1;
-    private int _audioStreamIndex = -1;
+    private uint _videoStreamIndex;
+    private uint _audioStreamIndex;
     private bool _hasAudio;
     private int _audioSampleRate = 48000;
     private int _audioChannels = 2;
@@ -32,66 +31,116 @@ public sealed class MediaFoundationEncoder : IDisposable
         _audioChannels = audioChannels;
         _finalized = false;
 
-        _dxgiManager = MediaFactory.MFCreateDXGIDeviceManager();
-        _dxgiManager.ResetDevice(d3dDevice).CheckError();
+        IMFAttributes? attributes = null;
+        IMFMediaType? videoOut = null;
+        IMFMediaType? videoIn = null;
+        IMFMediaType? audioOut = null;
+        IMFMediaType? audioIn = null;
 
-        using var attributes = MediaFactory.MFCreateAttributes(5);
-        attributes.Set(SinkWriterAttributeKeys.ReadwriteEnableHardwareTransforms, 1u);
-        attributes.Set(SinkWriterAttributeKeys.LowLatency, 1u);
-        attributes.Set(SinkWriterAttributeKeys.DisableThrottling, 1u);
-        attributes.Set(SinkWriterAttributeKeys.D3DManager, _dxgiManager);
-        attributes.Set(TranscodeAttributeKeys.TranscodeContainertype, TranscodeContainerTypeGuids.Mpeg4);
-
-        _writer = MediaFactory.MFCreateSinkWriterFromURL(outputPath, null!, attributes);
-
-        using var videoOut = MediaFactory.MFCreateMediaType();
-        videoOut.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video);
-        videoOut.Set(MediaTypeAttributeKeys.Subtype, VideoFormatGuids.H264);
-        videoOut.Set(MediaTypeAttributeKeys.AvgBitrate, 8_000_000u);
-        videoOut.Set(MediaTypeAttributeKeys.InterlaceMode, (uint)VideoInterlaceMode.Progressive);
-        videoOut.Set(MediaTypeAttributeKeys.FrameSize, MfInterop.Pack(width, height));
-        videoOut.Set(MediaTypeAttributeKeys.FrameRate, MfInterop.Pack(fps, 1));
-        videoOut.Set(MediaTypeAttributeKeys.PixelAspectRatio, MfInterop.Pack(1, 1));
-        _videoStreamIndex = _writer.AddStream(videoOut);
-
-        using var videoIn = MediaFactory.MFCreateMediaType();
-        videoIn.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Video);
-        videoIn.Set(MediaTypeAttributeKeys.Subtype, VideoFormatGuids.Argb32);
-        videoIn.Set(MediaTypeAttributeKeys.InterlaceMode, (uint)VideoInterlaceMode.Progressive);
-        videoIn.Set(MediaTypeAttributeKeys.FrameSize, MfInterop.Pack(width, height));
-        videoIn.Set(MediaTypeAttributeKeys.FrameRate, MfInterop.Pack(fps, 1));
-        videoIn.Set(MediaTypeAttributeKeys.PixelAspectRatio, MfInterop.Pack(1, 1));
-        _writer.SetInputMediaType(_videoStreamIndex, videoIn, null!);
-
-        if (hasAudio)
+        try
         {
-            using var audioOut = MediaFactory.MFCreateMediaType();
-            audioOut.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Audio);
-            audioOut.Set(MediaTypeAttributeKeys.Subtype, AudioFormatGuids.Aac);
-            audioOut.Set(MediaTypeAttributeKeys.AudioBitsPerSample, 16u);
-            audioOut.Set(MediaTypeAttributeKeys.AudioSamplesPerSecond, (uint)audioSampleRate);
-            audioOut.Set(MediaTypeAttributeKeys.AudioNumChannels, (uint)audioChannels);
-            // MF AAC encoder expects bytes/sec: 24000 bytes/sec = 192 kbps.
-            audioOut.Set(MediaTypeAttributeKeys.AudioAvgBytesPerSecond, 24_000u);
-            _audioStreamIndex = _writer.AddStream(audioOut);
+            Marshal.ThrowExceptionForHR(
+                MfInterop.MFCreateDXGIDeviceManager(out uint resetToken, out _dxgiManager));
+            Marshal.ThrowExceptionForHR(
+                _dxgiManager.ResetDevice(d3dDevice.NativePointer, resetToken));
 
-            uint blockAlign = (uint)(audioChannels * 2);
-            uint pcmBytesPerSec = (uint)(audioSampleRate * blockAlign);
+            Marshal.ThrowExceptionForHR(MfInterop.MFCreateAttributes(out attributes, 5));
 
-            using var audioIn = MediaFactory.MFCreateMediaType();
-            audioIn.Set(MediaTypeAttributeKeys.MajorType, MediaTypeGuids.Audio);
-            audioIn.Set(MediaTypeAttributeKeys.Subtype, AudioFormatGuids.Pcm);
-            audioIn.Set(MediaTypeAttributeKeys.AudioBitsPerSample, 16u);
-            audioIn.Set(MediaTypeAttributeKeys.AudioSamplesPerSecond, (uint)audioSampleRate);
-            audioIn.Set(MediaTypeAttributeKeys.AudioNumChannels, (uint)audioChannels);
-            audioIn.Set(MediaTypeAttributeKeys.AudioBlockAlignment, blockAlign);
-            audioIn.Set(MediaTypeAttributeKeys.AudioAvgBytesPerSecond, pcmBytesPerSec);
-            _writer.SetInputMediaType(_audioStreamIndex, audioIn, null!);
+            var keyHw = MfInterop.MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS;
+            var keyLowLat = MfInterop.MF_LOW_LATENCY;
+            var keyNoThrottle = MfInterop.MF_SINK_WRITER_DISABLE_THROTTLING;
+            var keyD3d = MfInterop.MF_SINK_WRITER_D3D_MANAGER;
+            var keyContainer = MfInterop.MF_TRANSCODE_CONTAINERTYPE;
+            var mp4Guid = MfInterop.MFTranscodeContainerType_MPEG4;
 
-            _hasAudio = true;
+            Marshal.ThrowExceptionForHR(attributes.SetUINT32(ref keyHw, 1));
+            Marshal.ThrowExceptionForHR(attributes.SetUINT32(ref keyLowLat, 1));
+            Marshal.ThrowExceptionForHR(attributes.SetUINT32(ref keyNoThrottle, 1));
+            Marshal.ThrowExceptionForHR(attributes.SetUnknown(ref keyD3d, _dxgiManager));
+            Marshal.ThrowExceptionForHR(attributes.SetGUID(ref keyContainer, ref mp4Guid));
+
+            Marshal.ThrowExceptionForHR(
+                MfInterop.MFCreateSinkWriterFromURL(outputPath, IntPtr.Zero, attributes, out _writer));
+
+            var keyMajor = MfInterop.MF_MT_MAJOR_TYPE;
+            var keySubtype = MfInterop.MF_MT_SUBTYPE;
+            var keyBitrate = MfInterop.MF_MT_AVG_BITRATE;
+            var keyInterlace = MfInterop.MF_MT_INTERLACE_MODE;
+            var keyFrameSize = MfInterop.MF_MT_FRAME_SIZE;
+            var keyFrameRate = MfInterop.MF_MT_FRAME_RATE;
+            var keyPar = MfInterop.MF_MT_PIXEL_ASPECT_RATIO;
+
+            var majorVideo = MfInterop.MFMediaType_Video;
+            var h264 = MfInterop.MFVideoFormat_H264;
+            var argb32 = MfInterop.MFVideoFormat_ARGB32;
+
+            Marshal.ThrowExceptionForHR(MfInterop.MFCreateMediaType(out videoOut));
+            Marshal.ThrowExceptionForHR(videoOut.SetGUID(ref keyMajor, ref majorVideo));
+            Marshal.ThrowExceptionForHR(videoOut.SetGUID(ref keySubtype, ref h264));
+            Marshal.ThrowExceptionForHR(videoOut.SetUINT32(ref keyBitrate, 8_000_000));
+            Marshal.ThrowExceptionForHR(videoOut.SetUINT32(ref keyInterlace, MfInterop.MFVideoInterlace_Progressive));
+            Marshal.ThrowExceptionForHR(videoOut.SetUINT64(ref keyFrameSize, MfInterop.Pack(width, height)));
+            Marshal.ThrowExceptionForHR(videoOut.SetUINT64(ref keyFrameRate, MfInterop.Pack(fps, 1)));
+            Marshal.ThrowExceptionForHR(videoOut.SetUINT64(ref keyPar, MfInterop.Pack(1, 1)));
+            Marshal.ThrowExceptionForHR(_writer.AddStream(videoOut, out _videoStreamIndex));
+
+            Marshal.ThrowExceptionForHR(MfInterop.MFCreateMediaType(out videoIn));
+            Marshal.ThrowExceptionForHR(videoIn.SetGUID(ref keyMajor, ref majorVideo));
+            Marshal.ThrowExceptionForHR(videoIn.SetGUID(ref keySubtype, ref argb32));
+            Marshal.ThrowExceptionForHR(videoIn.SetUINT32(ref keyInterlace, MfInterop.MFVideoInterlace_Progressive));
+            Marshal.ThrowExceptionForHR(videoIn.SetUINT64(ref keyFrameSize, MfInterop.Pack(width, height)));
+            Marshal.ThrowExceptionForHR(videoIn.SetUINT64(ref keyFrameRate, MfInterop.Pack(fps, 1)));
+            Marshal.ThrowExceptionForHR(videoIn.SetUINT64(ref keyPar, MfInterop.Pack(1, 1)));
+            Marshal.ThrowExceptionForHR(_writer.SetInputMediaType(_videoStreamIndex, videoIn, null));
+
+            if (hasAudio)
+            {
+                var majorAudio = MfInterop.MFMediaType_Audio;
+                var aac = MfInterop.MFAudioFormat_AAC;
+                var pcm = MfInterop.MFAudioFormat_PCM;
+
+                var keyBits = MfInterop.MF_MT_AUDIO_BITS_PER_SAMPLE;
+                var keySampleRate = MfInterop.MF_MT_AUDIO_SAMPLES_PER_SECOND;
+                var keyChannels = MfInterop.MF_MT_AUDIO_NUM_CHANNELS;
+                var keyBlockAlign = MfInterop.MF_MT_AUDIO_BLOCK_ALIGNMENT;
+                var keyAvgBytes = MfInterop.MF_MT_AUDIO_AVG_BYTES_PER_SECOND;
+
+                Marshal.ThrowExceptionForHR(MfInterop.MFCreateMediaType(out audioOut));
+                Marshal.ThrowExceptionForHR(audioOut.SetGUID(ref keyMajor, ref majorAudio));
+                Marshal.ThrowExceptionForHR(audioOut.SetGUID(ref keySubtype, ref aac));
+                Marshal.ThrowExceptionForHR(audioOut.SetUINT32(ref keyBits, 16));
+                Marshal.ThrowExceptionForHR(audioOut.SetUINT32(ref keySampleRate, (uint)audioSampleRate));
+                Marshal.ThrowExceptionForHR(audioOut.SetUINT32(ref keyChannels, (uint)audioChannels));
+                // MF AAC encoder expects bytes/sec: 24000 bytes/sec = 192 kbps.
+                Marshal.ThrowExceptionForHR(audioOut.SetUINT32(ref keyAvgBytes, 24_000));
+                Marshal.ThrowExceptionForHR(_writer.AddStream(audioOut, out _audioStreamIndex));
+
+                uint blockAlign = (uint)(audioChannels * 2);
+                uint pcmBytesPerSec = (uint)(audioSampleRate * blockAlign);
+
+                Marshal.ThrowExceptionForHR(MfInterop.MFCreateMediaType(out audioIn));
+                Marshal.ThrowExceptionForHR(audioIn.SetGUID(ref keyMajor, ref majorAudio));
+                Marshal.ThrowExceptionForHR(audioIn.SetGUID(ref keySubtype, ref pcm));
+                Marshal.ThrowExceptionForHR(audioIn.SetUINT32(ref keyBits, 16));
+                Marshal.ThrowExceptionForHR(audioIn.SetUINT32(ref keySampleRate, (uint)audioSampleRate));
+                Marshal.ThrowExceptionForHR(audioIn.SetUINT32(ref keyChannels, (uint)audioChannels));
+                Marshal.ThrowExceptionForHR(audioIn.SetUINT32(ref keyBlockAlign, blockAlign));
+                Marshal.ThrowExceptionForHR(audioIn.SetUINT32(ref keyAvgBytes, pcmBytesPerSec));
+                Marshal.ThrowExceptionForHR(_writer.SetInputMediaType(_audioStreamIndex, audioIn, null));
+
+                _hasAudio = true;
+            }
+
+            Marshal.ThrowExceptionForHR(_writer.BeginWriting());
         }
-
-        _writer.BeginWriting();
+        finally
+        {
+            MfInterop.SafeRelease(audioIn);
+            MfInterop.SafeRelease(audioOut);
+            MfInterop.SafeRelease(videoIn);
+            MfInterop.SafeRelease(videoOut);
+            MfInterop.SafeRelease(attributes);
+        }
     }
 
     public void WriteVideoSample(IMFSample sample)
@@ -99,7 +148,7 @@ public sealed class MediaFoundationEncoder : IDisposable
         lock (_writeLock)
         {
             if (_writer == null || _finalized) return;
-            _writer.WriteSample(_videoStreamIndex, sample);
+            Marshal.ThrowExceptionForHR(_writer.WriteSample(_videoStreamIndex, sample));
         }
     }
 
@@ -111,18 +160,36 @@ public sealed class MediaFoundationEncoder : IDisposable
         {
             if (_writer == null || _finalized) return;
 
-            using var sample = MediaFactory.MFCreateSample();
-            using var buffer = MediaFactory.MFCreateMemoryBuffer((uint)byteCount);
-            IntPtr ptr = buffer.Lock(out _, out _);
-            Marshal.Copy(pcm16, 0, ptr, byteCount);
-            buffer.Unlock();
-            buffer.CurrentLength = (uint)byteCount;
+            IMFMediaBuffer? buffer = null;
+            IMFSample? sample = null;
+            try
+            {
+                Marshal.ThrowExceptionForHR(MfInterop.MFCreateMemoryBuffer((uint)byteCount, out buffer));
+                Marshal.ThrowExceptionForHR(buffer.Lock(out IntPtr ptr, out _, out _));
+                try
+                {
+                    Marshal.Copy(pcm16, 0, ptr, byteCount);
+                }
+                finally
+                {
+                    Marshal.ThrowExceptionForHR(buffer.Unlock());
+                }
 
-            sample.AddBuffer(buffer);
-            sample.SampleTime = timestamp100ns;
-            sample.SampleDuration = (long)byteCount * 10_000_000L / (_audioSampleRate * _audioChannels * 2L);
+                Marshal.ThrowExceptionForHR(buffer.SetCurrentLength((uint)byteCount));
+                Marshal.ThrowExceptionForHR(MfInterop.MFCreateSample(out sample));
+                Marshal.ThrowExceptionForHR(sample.AddBuffer(buffer));
+                Marshal.ThrowExceptionForHR(sample.SetSampleTime(timestamp100ns));
 
-            _writer.WriteSample(_audioStreamIndex, sample);
+                long duration = (long)byteCount * 10_000_000L / (_audioSampleRate * _audioChannels * 2L);
+                Marshal.ThrowExceptionForHR(sample.SetSampleDuration(duration));
+
+                Marshal.ThrowExceptionForHR(_writer.WriteSample(_audioStreamIndex, sample));
+            }
+            finally
+            {
+                MfInterop.SafeRelease(sample);
+                MfInterop.SafeRelease(buffer);
+            }
         }
     }
 
@@ -132,7 +199,7 @@ public sealed class MediaFoundationEncoder : IDisposable
         {
             if (_writer == null || _finalized) return;
             _finalized = true;
-            _writer.Finalize();
+            Marshal.ThrowExceptionForHR(_writer.Finalize());
         }
     }
 
@@ -140,9 +207,9 @@ public sealed class MediaFoundationEncoder : IDisposable
     {
         lock (_writeLock)
         {
-            _writer?.Dispose();
+            MfInterop.SafeRelease(_writer);
             _writer = null;
-            _dxgiManager?.Dispose();
+            MfInterop.SafeRelease(_dxgiManager);
             _dxgiManager = null;
         }
     }

@@ -4,7 +4,6 @@ using SimpleRecorder.Helpers;
 using Vortice.Direct3D11;
 using Vortice.DXGI;
 using Vortice.Mathematics;
-using Vortice.MediaFoundation;
 using Windows.Graphics.Capture;
 using Windows.Graphics.DirectX;
 using Windows.Graphics.DirectX.Direct3D11;
@@ -68,7 +67,7 @@ public sealed class ScreenCaptureService : IDisposable
             SampleDescription = new SampleDescription(1, 0),
             Usage = ResourceUsage.Default,
             BindFlags = BindFlags.RenderTarget | BindFlags.ShaderResource,
-            CPUAccessFlags = CpuAccessFlags.None,
+            CpuAccessFlags = CpuAccessFlags.None,
             MiscFlags = ResourceOptionFlags.None
         };
 
@@ -145,6 +144,7 @@ public sealed class ScreenCaptureService : IDisposable
     {
         if (!_running || _isPaused) return;
 
+        IMFSample? sample = null;
         try
         {
             using var frame = sender.TryGetNextFrame();
@@ -163,9 +163,10 @@ public sealed class ScreenCaptureService : IDisposable
             _d3dContext.CopySubresourceRegion(_copyTexture, 0, 0, 0, 0, sourceTexture, 0, sourceBox);
             _d3dContext.Flush();
 
-            using var sample = MediaFactory.MFCreateVideoSampleFromSurface(_copyTexture);
-            sample.SampleTime = mfTime;
-            sample.SampleDuration = 10_000_000L / 30L;
+            Marshal.ThrowExceptionForHR(
+                MfInterop.MFCreateVideoSampleFromSurface(_copyTexture.NativePointer, out sample));
+            Marshal.ThrowExceptionForHR(sample.SetSampleTime(mfTime));
+            Marshal.ThrowExceptionForHR(sample.SetSampleDuration(10_000_000L / 30L));
 
             FrameReady?.Invoke(sample);
         }
@@ -176,6 +177,10 @@ public sealed class ScreenCaptureService : IDisposable
                 _running = false;
                 ErrorOccurred?.Invoke($"Screen capture failed: {ex.Message}");
             }
+        }
+        finally
+        {
+            MfInterop.SafeRelease(sample);
         }
     }
 

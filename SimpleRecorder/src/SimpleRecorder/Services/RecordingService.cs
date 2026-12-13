@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using SimpleRecorder.Helpers;
 using SimpleRecorder.Models;
 
 namespace SimpleRecorder.Services;
@@ -100,7 +101,7 @@ public sealed class RecordingService : IDisposable
         }
     }
 
-    private void OnVideoFrameReady(Vortice.MediaFoundation.IMFSample sample)
+    private void OnVideoFrameReady(IMFSample sample)
     {
         try
         {
